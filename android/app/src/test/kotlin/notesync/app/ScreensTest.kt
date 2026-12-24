@@ -407,7 +407,7 @@ class ScreensTest {
         start(TEXT)
         start(SEARCH)
         assertEquals(before + 1, notes.list().size)
-        rule.onNode(hasSetTextAction()).performTextInput("party")
+        rule.onNode(hasSetTextAction() and hasContentDescription("Search")).performTextInput("party")
         rule.onNodeWithText("Party #Fun").assertIsDisplayed()
         rule.onNodeWithText("Work").assertDoesNotExist()
         rule.onNodeWithContentDescription("Close search").performClick()

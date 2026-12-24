@@ -255,7 +255,7 @@ test('what a right click saves', () => {
 })
 
 test('what is saved from one page goes into one note', async () => {
-  const pc = (await makeServer()).device('pc')
+  const pc = makeDevice(await makeServer())
   const page = { title: 'A page', url: 'https://a.fi/x' }
   const id = await saveClip(pc, clipToNote({ page }))
   const save = selection => saveClip(pc, clipToNote({ selection, page }))

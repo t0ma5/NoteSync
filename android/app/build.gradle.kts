@@ -54,6 +54,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    lint {
+        // Only for apps that share a password with a website
+        disable += "CredManMissingDal"
+    }
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
