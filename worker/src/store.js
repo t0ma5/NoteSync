@@ -1,0 +1,56 @@
+// The server's side of a sync, on any SQLite that offers exec(query, ...values).toArray(). It never sees anything readable.
+const PAGE_RECORDS = 500
+const PAGE_CHARS = 4_000_000
+
+export function createTables(sql) {
+  sql.exec('CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, data TEXT NOT NULL)')
+  sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS records_seq ON records (seq)')
+  sql.exec('CREATE TABLE IF NOT EXISTS vault (id INTEGER PRIMARY KEY CHECK (id = 1), epoch TEXT NOT NULL, seq INTEGER NOT NULL)')
+  sql.exec('INSERT OR IGNORE INTO vault (id, epoch, seq) VALUES (1, ?, 0)', crypto.randomUUID())
+}
+
+// Runs without a pause, so two devices can never mix. The changes are read before the push is stored: they then hold
+// only what others wrote, and the numbers of the push follow directly after them.
+export function syncRecords(sql, { epoch, since, push }) {
+  const vault = sql.exec('SELECT epoch, seq FROM vault').toArray()[0]
+  if (epoch !== vault.epoch) {
+    return { epoch: vault.epoch, cursor: 0, more: false, accepted: [], rejected: [], changed: [] }
+  }
+
+  const changed = []
+  let more = false
+  let chars = 0
+  // Sizes first, so a big page isn't loaded only to be thrown away
+  const sizes = sql.exec('SELECT seq, length(data) AS size FROM records WHERE seq > ? ORDER BY seq LIMIT ?', since, PAGE_RECORDS + 1).toArray()
+  let last = since
+  for (const [index, { seq, size }] of sizes.entries()) {
+    if (index === PAGE_RECORDS || (index > 0 && chars + size > PAGE_CHARS)) {
+      more = true
+      break
+    }
+    chars += size
+    last = seq
+  }
+  if (last > since) {
+    changed.push(...sql.exec('SELECT id, seq, data FROM records WHERE seq > ? AND seq <= ? ORDER BY seq', since, last).toArray())
+  }
+
+  const accepted = []
+  const rejected = []
+  let seq = vault.seq
+  for (const { id, base, data } of push) {
+    const current = sql.exec('SELECT seq FROM records WHERE id = ?', id).toArray()[0]?.seq ?? 0
+    if (current !== base) {
+      rejected.push(id)
+      continue
+    }
+    seq++
+    sql.exec('INSERT INTO records (id, seq, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET seq = excluded.seq, data = excluded.data', id, seq, data)
+    accepted.push({ id, seq })
+  }
+  if (seq !== vault.seq) {
+    sql.exec('UPDATE vault SET seq = ?', seq)
+  }
+
+  return { epoch: vault.epoch, cursor: more ? last : seq, more, accepted, rejected, changed }
+}

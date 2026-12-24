@@ -1,0 +1,14 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "tomato-notes-sync",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  // Only reachable through the real domain, where the firewall rules apply
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "VAULT", "class_name": "Vault" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }]
+  // Secrets: VAULT_ID and TOKEN_HASH. The address notes.boxtaiwan.com is added at the first deploy.
+}

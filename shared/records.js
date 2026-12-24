@@ -1,0 +1,222 @@
+// Records, stamps, order keys and merging. See docs/FORMAT.md. No I/O in here.
+const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+const ID_CHARS = '0123456789abcdefghijklmnopqrstuvwxyz'
+
+function randomText(length) {
+  let text = ''
+  while (text.length < length) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(length))) {
+      // 252 = 7 * 36, higher bytes would make some characters more likely
+      if (byte < 252 && text.length < length) {
+        text += ID_CHARS[byte % 36]
+      }
+    }
+  }
+  return text
+}
+
+export const newId = () => randomText(20)
+export const newDeviceId = () => randomText(8)
+
+export const stampDevice = stamp => stamp.slice(13)
+
+// Makes stamps that only go up, also when the device's clock is set back or runs behind another device
+export class Clock {
+  constructor(device, last = '', time = Date.now) {
+    this.device = device
+    this.last = last
+    this.time = time
+  }
+
+  now() {
+    const lastMs = parseInt(this.last.slice(0, 9) || '0', 36)
+    const lastCounter = parseInt(this.last.slice(9, 13) || '0', 36)
+    let ms = this.time()
+    let counter = 0
+    if (ms <= lastMs) {
+      ms = lastMs
+      counter = lastCounter + 1
+      if (counter >= 36 ** 4) {
+        ms++
+        counter = 0
+      }
+    }
+    this.last = ms.toString(36).padStart(9, '0') + counter.toString(36).padStart(4, '0') + this.device
+    return this.last
+  }
+
+  observe(record) {
+    for (const [, stamp] of Object.values(record.f)) {
+      if (stamp > this.last) {
+        this.last = stamp
+      }
+    }
+  }
+}
+
+export const getField = (record, name) => record.f[name]?.[0]
+export const isGone = record => getField(record, 'gone') === true
+
+// A new record object with some fields changed; fields that already have the value keep their stamp
+export function withFields(record, values, clock) {
+  const f = { ...record.f }
+  let stamp
+  for (const [name, value] of Object.entries(values)) {
+    if (JSON.stringify(f[name]?.[0]) !== JSON.stringify(value)) {
+      stamp ??= clock.now()
+      f[name] = [value, stamp]
+    }
+  }
+  return stamp ? withoutLeftovers({ ...record, f }) : record
+}
+
+function withoutLeftovers(record) {
+  return isGone(record) ? { ...record, f: { gone: record.f.gone } } : record
+}
+
+// Equal stamps can only differ through a broken app; the comparison of the values still makes all devices agree
+function laterField(a, b) {
+  if (!a || !b) {
+    return a ?? b
+  }
+  if (a[1] !== b[1]) {
+    return a[1] > b[1] ? a : b
+  }
+  return JSON.stringify(a[0]) >= JSON.stringify(b[0]) ? a : b
+}
+
+export function mergeRecords(a, b) {
+  const goneA = isGone(a)
+  const goneB = isGone(b)
+  if (goneA !== goneB) {
+    return goneA ? a : b
+  }
+  const f = {}
+  for (const name of [...new Set([...Object.keys(a.f), ...Object.keys(b.f)])].sort()) {
+    f[name] = laterField(a.f[name], b.f[name])
+  }
+  return { ...a, f }
+}
+
+export function sameRecord(a, b) {
+  const names = Object.keys(a.f)
+  return names.length === Object.keys(b.f).length &&
+    names.every(name => b.f[name] && a.f[name][1] === b.f[name][1] && JSON.stringify(a.f[name][0]) === JSON.stringify(b.f[name][0]))
+}
+
+export function compareOrder(a, b) {
+  const orderA = getField(a, 'order') ?? ''
+  const orderB = getField(b, 'order') ?? ''
+  if (orderA !== orderB) {
+    return orderA < orderB ? -1 : 1
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
+// A key between two others; '' = before everything, null = after everything
+export function orderBetween(before, after) {
+  if (after !== null && before >= after) {
+    throw new Error('The keys are not in order')
+  }
+  if (before === '' && after === null) {
+    return 'V'
+  }
+  if (after !== null) {
+    let same = 0
+    while ((before[same] ?? '0') === after[same]) {
+      same++
+    }
+    if (same > 0) {
+      return after.slice(0, same) + orderBetween(before.slice(same), after.slice(same))
+    }
+  }
+  const low = before === '' ? 0 : DIGITS.indexOf(before[0])
+  const high = after === null ? DIGITS.length : DIGITS.indexOf(after[0])
+  if (high - low > 1) {
+    // One step at the ends keeps keys short when rows are always added at the top or the bottom
+    if (after === null) {
+      return DIGITS[low + 1]
+    }
+    return before === '' ? DIGITS[high - 1] : DIGITS[Math.floor((low + high) / 2)]
+  }
+  return after !== null && after.length > 1 ? after[0] : DIGITS[low] + orderBetween(before.slice(1), null)
+}
+
+// For each line of base its line in other, or -1 (longest common subsequence)
+function matchLines(base, other) {
+  const matches = new Array(base.length).fill(-1)
+  let start = 0
+  while (start < base.length && start < other.length && base[start] === other[start]) {
+    matches[start] = start
+    start++
+  }
+  let baseEnd = base.length
+  let otherEnd = other.length
+  while (baseEnd > start && otherEnd > start && base[baseEnd - 1] === other[otherEnd - 1]) {
+    matches[--baseEnd] = --otherEnd
+  }
+  const rows = baseEnd - start
+  const columns = otherEnd - start
+  if (rows * columns > 4_000_000) {
+    return null
+  }
+  const width = columns + 1
+  const lengths = new Uint32Array((rows + 1) * width)
+  for (let i = rows - 1; i >= 0; i--) {
+    for (let j = columns - 1; j >= 0; j--) {
+      lengths[i * width + j] = base[start + i] === other[start + j]
+        ? lengths[(i + 1) * width + j + 1] + 1
+        : Math.max(lengths[(i + 1) * width + j], lengths[i * width + j + 1])
+    }
+  }
+  for (let i = 0, j = 0; i < rows && j < columns;) {
+    if (base[start + i] === other[start + j]) {
+      matches[start + i++] = start + j++
+    } else if (lengths[(i + 1) * width + j] >= lengths[i * width + j + 1]) {
+      i++
+    } else {
+      j++
+    }
+  }
+  return matches
+}
+
+// Both changes to a text put together, or null when they touch the same lines
+export function mergeText(baseText, textA, textB) {
+  const [base, a, b] = [baseText, textA, textB].map(text => text.split('\n'))
+  const inA = matchLines(base, a)
+  const inB = matchLines(base, b)
+  if (!inA || !inB) {
+    return null
+  }
+  const result = []
+  let [i, ia, ib] = [0, 0, 0]
+  while (i < base.length || ia < a.length || ib < b.length) {
+    if (i < base.length && inA[i] === ia && inB[i] === ib) {
+      result.push(base[i])
+      i++
+      ia++
+      ib++
+      continue
+    }
+    let next = i
+    while (next < base.length && (inA[next] === -1 || inB[next] === -1)) {
+      next++
+    }
+    const endA = next < base.length ? inA[next] : a.length
+    const endB = next < base.length ? inB[next] : b.length
+    const [partBase, partA, partB] = [base.slice(i, next), a.slice(ia, endA), b.slice(ib, endB)]
+    const same = (x, y) => x.length === y.length && x.every((line, n) => line === y[n])
+    if (same(partA, partBase) || same(partA, partB)) {
+      result.push(...partB)
+    } else if (same(partB, partBase)) {
+      result.push(...partA)
+    } else {
+      return null
+    }
+    i = next
+    ia = endA
+    ib = endB
+  }
+  return result.join('\n')
+}

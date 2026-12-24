@@ -1,0 +1,242 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { getField, orderBetween } from '../shared/records.js'
+import { contents, makeDevice, makeServer } from './helpers.js'
+
+async function pair() {
+  const server = await makeServer()
+  const pc = makeDevice(server)
+  const phone = makeDevice(server)
+  const syncAll = async () => {
+    await pc.sync()
+    await phone.sync()
+    await pc.sync()
+    assert.deepEqual(contents(pc), contents(phone))
+  }
+  return { server, pc, phone, syncAll }
+}
+
+const body = (device, id) => getField(device.get(id), 'body')
+
+test('a checklist arrives on the other device', async () => {
+  const { pc, phone, syncAll } = await pair()
+  const list = await pc.create('note', { type: 'checklist', title: 'Shopping', order: 'V' })
+  await pc.create('item', { note: list.id, text: 'Milk \u{1F95B}', done: false, order: 'V' })
+  await syncAll()
+  assert.equal(getField(phone.get(list.id), 'title'), 'Shopping')
+  assert.equal(getField(phone.records('item')[0], 'text'), 'Milk \u{1F95B}')
+})
+
+test('ticking and renaming the same row offline both survive', async () => {
+  const { server, pc, phone, syncAll } = await pair()
+  const row = await pc.create('item', { note: 'x', text: 'Milk', done: false, order: 'V' })
+  await syncAll()
+  server.online = false
+  await phone.update(row.id, { done: true })
+  await pc.update(row.id, { text: 'Oat milk' })
+  await assert.rejects(phone.sync())
+  server.online = true
+  await syncAll()
+  assert.equal(getField(phone.get(row.id), 'text'), 'Oat milk')
+  assert.equal(getField(pc.get(row.id), 'done'), true)
+})
+
+test('the later change of the same field wins on both', async () => {
+  const { pc, phone, syncAll } = await pair()
+  const note = await pc.create('note', { title: 'a' })
+  await syncAll()
+  await pc.update(note.id, { title: 'first' })
+  await new Promise(resolve => setTimeout(resolve, 5))
+  await phone.update(note.id, { title: 'second' })
+  await phone.sync()
+  await syncAll()
+  assert.equal(getField(pc.get(note.id), 'title'), 'second')
+})
+
+test('changes to different lines of a text are put together', async () => {
+  const { pc, phone, syncAll } = await pair()
+  const note = await pc.create('note', { type: 'text', body: 'one\ntwo\nthree\nfour' })
+  await syncAll()
+  await pc.update(note.id, { body: 'ONE\ntwo\nthree\nfour' })
+  await phone.update(note.id, { body: 'one\ntwo\nthree\nfour\nfive' })
+  await syncAll()
+  assert.equal(body(pc, note.id), 'ONE\ntwo\nthree\nfour\nfive')
+  assert.equal(pc.records('note').length, 1)
+})
+
+test('changes to the same line keep both texts', async () => {
+  const { pc, phone, syncAll } = await pair()
+  const note = await pc.create('note', { type: 'text', title: 'Plan', body: 'start' })
+  await syncAll()
+  await pc.update(note.id, { body: 'from the PC' })
+  await phone.update(note.id, { body: 'from the phone' })
+  await syncAll()
+  const notes = pc.records('note')
+  assert.equal(notes.length, 2)
+  assert.deepEqual(notes.map(n => getField(n, 'body')).sort(), ['from the PC', 'from the phone'])
+  assert.equal(notes.filter(n => getField(n, 'conflictOf') === note.id).length, 1)
+})
+
+test('an answer that gets lost leaves no duplicate', async () => {
+  const { server, pc, phone, syncAll } = await pair()
+  const note = await pc.create('note', { type: 'text', body: 'first' })
+  await syncAll()
+  await pc.update(note.id, { body: 'second' })
+  server.loseAnswers = 1
+  await assert.rejects(pc.sync())
+  await pc.update(note.id, { body: 'third' })
+  await syncAll()
+  assert.equal(body(phone, note.id), 'third')
+  assert.equal(phone.records('note').length, 1)
+})
+
+test('an edit made while a sync is running is not lost', async () => {
+  const { server, pc, phone, syncAll } = await pair()
+  const note = await pc.create('note', { type: 'text', body: 'a' })
+  await syncAll()
+  await pc.update(note.id, { body: 'b' })
+  const send = server.send.bind(server)
+  server.send = async request => {
+    const answer = await send(request)
+    server.send = send
+    await pc.update(note.id, { body: 'c' })
+    return answer
+  }
+  await syncAll()
+  assert.equal(body(phone, note.id), 'c')
+  assert.equal(phone.records('note').length, 1)
+})
+
+test('deleting for good wins over an edit and removes the content', async () => {
+  const { pc, phone, syncAll } = await pair()
+  const note = await pc.create('note', { type: 'checklist', title: 'Secret' })
+  const row = await pc.create('item', { note: note.id, text: 'private' })
+  await syncAll()
+  await pc.delete(note.id)
+  await phone.update(row.id, { text: 'edited' })
+  await syncAll()
+  assert.equal(phone.records('note').length + phone.records('item').length, 0)
+  assert.deepEqual(Object.keys(phone.get(row.id).f), ['gone'])
+})
+
+test('a push built on an old version is refused and changes nothing', async () => {
+  const { server, pc, phone, syncAll } = await pair()
+  const note = await pc.create('note', { title: 'a' })
+  await syncAll()
+  await phone.update(note.id, { title: 'b' })
+  await phone.sync()
+  const stored = () => server.sql.exec('SELECT id, seq, data FROM records').toArray().map(row => ({ ...row }))
+  const before = stored()
+  const { epoch, cursor } = pc.state
+  const answer = await server.send({ epoch, since: cursor, push: [{ id: note.id, base: 1, data: 'AAAA' }] })
+  assert.deepEqual(answer.rejected, [note.id])
+  assert.deepEqual(answer.accepted, [])
+  assert.deepEqual(answer.changed.map(change => change.id), [note.id])
+  assert.deepEqual(stored(), before)
+})
+
+test('both texts survive when the answer to the later push gets lost', async () => {
+  const { server, pc, phone, syncAll } = await pair()
+  const note = await pc.create('note', { type: 'text', body: 'start' })
+  await syncAll()
+  await phone.update(note.id, { body: 'from the phone' })
+  await phone.sync()
+  await pc.update(note.id, { body: 'from the PC' })
+  server.loseAnswers = 1
+  await assert.rejects(pc.sync())
+  await phone.sync()
+  await syncAll()
+  assert.deepEqual(phone.records('note').map(n => getField(n, 'body')).sort(), ['from the PC', 'from the phone'])
+})
+
+test('a new server database gets everything back', async () => {
+  const { server, pc, phone, syncAll } = await pair()
+  const note = await pc.create('note', { type: 'text', body: 'kept' })
+  await syncAll()
+  server.reset()
+  await phone.create('note', { type: 'text', body: 'new' })
+  await syncAll()
+  assert.equal(pc.records('note').length, 2)
+  assert.equal(body(phone, note.id), 'kept')
+  const third = makeDevice(server)
+  await third.sync()
+  assert.deepEqual(contents(third), contents(pc))
+})
+
+test('a device whose clock is a year behind can still edit', async () => {
+  const server = await makeServer()
+  const pc = makeDevice(server)
+  const phone = makeDevice(server, { time: () => Date.now() - 365 * 86400_000 })
+  const note = await pc.create('note', { title: 'pc' })
+  await pc.sync()
+  await phone.sync()
+  await phone.update(note.id, { title: 'phone' })
+  await phone.sync()
+  await pc.sync()
+  assert.equal(getField(pc.get(note.id), 'title'), 'phone')
+})
+
+test('1,200 rows arrive complete, in few requests', async () => {
+  const { server, pc, phone } = await pair()
+  let order = ''
+  for (let i = 0; i < 1200; i++) {
+    order = orderBetween(order, null)
+    await pc.create('item', { note: 'x', text: `row ${i}`, order })
+  }
+  await pc.sync()
+  const before = server.requests
+  await phone.sync()
+  assert.deepEqual(contents(phone), contents(pc))
+  assert.ok(server.requests - before <= 4, `${server.requests - before} requests`)
+})
+
+test('a sync without changes is one request', async () => {
+  const { server, pc, syncAll } = await pair()
+  await pc.create('note', { title: 'a' })
+  await syncAll()
+  const before = server.requests
+  await pc.sync()
+  assert.equal(server.requests - before, 1)
+})
+
+// Three devices edit, tick, move and delete at random, are offline half of the time and lose answers.
+// At the end all must agree.
+test('random edits on three devices always end up the same', async () => {
+  for (let seed = 1; seed <= 40; seed++) {
+    let state = seed
+    const random = limit => {
+      state = (Math.imul(state, 1103515245) + 12345) >>> 0
+      return Math.floor((state / 2 ** 32) * limit)
+    }
+    const server = await makeServer()
+    const devices = [0, 1, 2].map(() => makeDevice(server))
+    for (let step = 0; step < 60; step++) {
+      const device = devices[random(3)]
+      const all = [...device.records('note'), ...device.records('item')]
+      const target = all[random(all.length || 1)]
+      const action = random(8)
+      if (!target || action === 0) {
+        await device.create('note', { type: 'text', title: `n${step}`, body: `line ${step}\nend` })
+      } else if (action === 1) {
+        await device.create('item', { note: target.id, text: `i${step}`, done: false, order: 'V' })
+      } else if (action === 2 && random(3) === 0) {
+        await device.delete(target.id)
+      } else if (action <= 4) {
+        await device.update(target.id, target.kind === 'note' ? { body: `${getField(target, 'body')}\nstep ${step}` } : { done: random(2) === 0 })
+      } else {
+        if (random(6) === 0) {
+          server.loseAnswers = 1
+        }
+        await device.sync().catch(() => {})
+        server.loseAnswers = 0
+      }
+    }
+    for (let round = 0; round < 3; round++) {
+      for (const device of devices) {
+        await device.sync()
+      }
+    }
+    assert.deepEqual(contents(devices[0]), contents(devices[1]), `seed ${seed}`)
+    assert.deepEqual(contents(devices[1]), contents(devices[2]), `seed ${seed}`)
+  }
+})

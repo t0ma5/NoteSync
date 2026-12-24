@@ -1,0 +1,78 @@
+# Sync format, version 1
+
+The extension and the Android app both follow this file. The code in `shared/` is the reference, and
+`test/vectors.json` holds fixed values both must reproduce.
+
+## Keys
+
+One random 32-byte vault key, made on the PC, copied to the phone as a pairing code (QR or paste).
+From it, with HKDF-SHA256 (salt `tomato-notes-sync/v1`):
+
+| info | bytes | use |
+|---|---|---|
+| `encrypt` | 32 | AES-256-GCM key, never leaves the device |
+| `auth` | 32 | bearer token, hex. The server knows only its SHA-256 |
+| `vault` | 16 | vault id, hex, part of the address |
+
+The vault key itself is never sent. Whoever has it can read everything; without it nobody can.
+
+Pairing code: `TN1.<server address, base64url>.<vault key, base64url>.<check>`, where check is the first 4 bytes
+of SHA-256 over the text before it, in hex.
+
+## Records
+
+Every note and every checklist or counter row is a record of its own:
+
+```json
+{"id": "k3v9...", "kind": "note", "f": {"title": ["Shopping", "<stamp>"], "pinned": [true, "<stamp>"]}}
+```
+
+`id`: 20 random characters from `0-9a-z`. Each field holds its value and the stamp of its last change.
+Unknown fields and kinds are kept and sent on unchanged, so an older app can't damage newer data.
+
+| kind | fields |
+|---|---|
+| `note` | `type` (`text`, `checklist`, `counter`), `title`, `body` (Markdown, text notes only), `tags` (list), `pinned`, `order`, `created`, `trashed` (time in ms, 0 = not in the bin), `locked`, `readOnly`, `conflictOf` (id of the note this is a second version of) |
+| `item` | `note` (id of its note), `text`, `done`, `count`, `order`, `created` |
+| any | `gone` (`true` = deleted for good; every other field is dropped) |
+
+`order` is a text key compared by character code, ties by `id`. Moving a row changes only that row.
+
+## Stamps
+
+21 characters, compared as text: time in ms (base 36, 9 characters), counter (base 36, 4), device id (8).
+A device never makes a stamp lower than one it has already seen.
+
+## Merging
+
+- For each field the higher stamp wins. The order in which changes arrive doesn't matter.
+- `gone` always wins.
+- `body` is special, so no text gets lost. When two devices changed it since they last agreed, the device that finds out
+  merges line by line. If both changed the same lines, the later version stays and the earlier one becomes a note
+  of its own with `conflictOf`.
+
+## Encryption
+
+A record is JSON, encrypted with AES-256-GCM: base64 of `iv (12 bytes, random) | ciphertext | tag (16)`.
+Additional data: `v1|<id>`, so the server can't swap two records.
+
+The server sees: record ids, sizes, the time of changes, and how many there are.
+
+## Server
+
+`POST /v1/<vault>/sync` with `Authorization: Bearer <token>`:
+
+```json
+{"epoch": "...", "since": 41, "push": [{"id": "...", "base": 17, "data": "<base64>"}]}
+```
+
+- `since`: the last number the device has seen. `base`: the number of the version this change is built on, 0 if new.
+- A push is stored only if `base` is still the current version. Otherwise it is listed in `rejected`; the newer version
+  is in `changed`, the device merges and sends it again.
+
+```json
+{"epoch": "...", "cursor": 45, "more": false, "accepted": [{"id": "...", "seq": 45}], "rejected": [], "changed": [{"id": "...", "seq": 42, "data": "..."}]}
+```
+
+`epoch` identifies the server's database. If it differs from the one the device knows, nothing was stored: the database is a new
+one, and the device sends everything again.
