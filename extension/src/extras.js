@@ -25,11 +25,16 @@ function at(days, hour) {
 // The local time as the field wants it
 const fieldTime = time => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 
+const REPEATS = [['', 'Once'], ['day', 'Every day'], ['week', 'Every week'], ['month', 'Every month'], ['year', 'Every year']]
+
+// onSet(time, repeat)
 export function askReminder(engine, id, onSet) {
   const now = remindTime(engine.get(id))
+  const repeat = h('select', { 'aria-label': 'Repeat' }, ...REPEATS.map(([value, name]) => h('option', { value }, name)))
+  repeat.value = (getField(engine.get(id), 'repeat') ?? '').split(':')[0]
   const set = async time => {
     close()
-    await onSet(time)
+    await onSet(time, time && repeat.value === 'month' ? `month:${new Date(time).getDate()}` : time ? repeat.value : '')
     showMessage(time ? `Reminder: ${showTime(time)}` : 'Reminder removed')
   }
   const field = h('input', { type: 'datetime-local', 'aria-label': 'Date and time', value: fieldTime(now || at(1, 9)) })
@@ -44,7 +49,8 @@ export function askReminder(engine, id, onSet) {
     }
   },
   h('h2', {}, 'Remind me'),
-  h('p', {}, now ? `Set for ${showTime(now)}.` : 'It shows on top of your notes, the next time they are open after that.'),
+  h('p', {}, now ? `Set for ${showTime(now)}.` : 'It shows on top of your notes, the next time they are open after that. One that repeats comes back after Done, and a checklist is unchecked then.'),
+  repeat,
   h('div', { className: 'actions choices' },
     evening > Date.now() && button('This evening', () => set(evening)),
     button('Tomorrow morning', () => set(at(1, 9))),
@@ -54,6 +60,37 @@ export function askReminder(engine, id, onSet) {
     button('Cancel', () => close()),
     now > 0 && button('Remove', () => set(0), 'danger'),
     h('button', { className: 'text-button primary' }, 'Set'))))
+}
+
+// Links between notes. onChoose gets the name of the chosen note.
+
+export function askNote(names, onChoose) {
+  const choose = name => {
+    close()
+    onChoose(name)
+  }
+  const list = h('ul', { className: 'versions' })
+  const show = () => {
+    const found = names.filter(name => name.toLowerCase().includes(field.value.trim().toLowerCase()))
+    list.replaceChildren(...found.map(name => h('li', {}, h('button', { type: 'button', onclick: () => choose(name) }, name))))
+    return found
+  }
+  const field = h('input', { type: 'text', 'aria-label': 'Find a note', placeholder: 'Find', autocomplete: 'off', oninput: () => show() })
+  const close = showBox(h('form', {
+    onsubmit: event => {
+      event.preventDefault()
+      const [first] = show()
+      if (first) {
+        choose(first)
+      }
+    }
+  },
+  h('h2', {}, 'Link to a note'),
+  names.length > 0 ? field : h('p', {}, 'There is no other note with a title.'),
+  list,
+  h('div', { className: 'actions' }, button('Cancel', () => close()))))
+  show()
+  field.focus()
 }
 
 // Older versions

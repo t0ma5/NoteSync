@@ -26,7 +26,8 @@ private const val STAMP_TIME = 13
 // for themselves about the note, such as the pin.
 data class Entry(val record: Record, val seq: Long = 0, val dirty: Boolean = true, val base: Field? = null, val space: String? = null)
 
-private val OWN_FIELDS = setOf("pinned", "order", "tags", "trashed", "readOnly", "remind")
+private val LINK = Regex("""\[\[([^\[\]\n]+)\]\]""")
+private val OWN_FIELDS = setOf("pinned", "order", "tags", "trashed", "readOnly", "remind", "repeat")
 
 // The same key gives the same id on every device, so joining twice is joining once
 private fun shareIdOf(key: ByteArray) = Keys(key).vault.take(20)
@@ -237,6 +238,39 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     fun deleteIfEmpty(id: String) {
         if (get(id) != null && !isShared(id) && isEmpty(id)) {
             delete(listOf(id))
+        }
+    }
+
+    // A reminder is done. One that repeats comes back, and a checklist starts anew with it. Returns when it is back, or 0.
+    fun finishReminder(id: String, now: Long = System.currentTimeMillis()): Long {
+        val note = get(id) ?: return 0
+        val next = nextTime(note.number("remind"), note.text("repeat"), now)
+        update(id, "remind" to next)
+        if (next > 0 && !note.flag("readOnly")) {
+            update(rows(id).filter { it.flag("done") }.map { it.id }, "done" to false)
+        }
+        return next
+    }
+
+    // The note that [[name]] links to
+    fun findByTitle(name: String): Record? {
+        val wanted = linkName(name).lowercase()
+        return records("note").filter { it.number("trashed") == 0L && linkName(it.text("title")).lowercase() == wanted }.minWithOrNull(byOrder)
+    }
+
+    // Links follow a note that got a new title. Not in shared notes: there they may mean a note of someone else.
+    fun renameLinks(oldTitle: String, newTitle: String) {
+        val from = linkName(oldTitle)
+        val to = linkName(newTitle)
+        if (from.isEmpty() || to.isEmpty() || from == to || findByTitle(from) != null) {
+            return
+        }
+        for (note in records("note").filter { !isShared(it.id) }) {
+            val body = note.text("body")
+            val changed = LINK.replace(body) { if (linkName(it.groupValues[1]).lowercase() == from.lowercase()) "[[$to]]" else it.value }
+            if (changed != body) {
+                update(note.id, "body" to changed)
+            }
         }
     }
 

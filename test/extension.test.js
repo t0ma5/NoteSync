@@ -6,7 +6,7 @@ import { parseMarkdown } from '../extension/src/markdown.js'
 import { clipToNote } from '../extension/src/clip.js'
 import { mergeCopies } from '../extension/shared/engine.js'
 import { keepVersion, PAUSE, readContents } from '../extension/shared/versions.js'
-import { compareOrder, getField, withFields } from '../extension/shared/records.js'
+import { compareOrder, getField, nextTime, withFields } from '../extension/shared/records.js'
 import { contents, makeDevice, makeServer } from './helpers.js'
 
 const TOMATO = JSON.stringify({
@@ -59,6 +59,44 @@ test('a backup is encrypted with the pairing code, and brings images back', asyn
   const third = makeDevice(server)
   assert.equal(await importBackup(third, backup.slice(0, -10), encryptKey), 1)
   assert.equal(await third.images.read('a'.repeat(20)), undefined)
+})
+
+test('a reminder that repeats comes back', async () => {
+  const at = (...parts) => new Date(...parts).getTime()
+  const start = at(2026, 0, 31, 9)
+  assert.equal(nextTime(start, 'day', start), at(2026, 1, 1, 9))
+  assert.equal(nextTime(start, 'week', at(2026, 1, 8)), at(2026, 1, 14, 9))
+  assert.equal(nextTime(start, 'month:31', start), at(2026, 1, 28, 9))
+  assert.equal(nextTime(at(2026, 1, 28, 9), 'month:31', at(2026, 1, 28, 10)), at(2026, 2, 31, 9))
+  assert.equal(nextTime(at(2028, 1, 29, 9), 'year', at(2028, 1, 29, 9)), at(2029, 1, 28, 9))
+  assert.deepEqual(['', 'month:0', 'hour', 'month'].map(repeat => nextTime(start, repeat, start)), [0, 0, 0, 0])
+
+  const device = makeDevice(await makeServer())
+  const { id } = await device.addNote('checklist', { title: 'Water the plants' })
+  await device.create('item', { note: id, text: 'Kitchen', done: true })
+  await device.update(id, { remind: start, repeat: 'week' })
+  assert.equal(await device.finishReminder(id, start + 1), at(2026, 1, 7, 9))
+  assert.equal(getField(device.records('item')[0], 'done'), false)
+  await device.update(id, { repeat: '' })
+  assert.equal(await device.finishReminder(id), 0)
+  assert.equal(getField(device.get(id), 'remind'), 0)
+})
+
+test('links between notes find them by title and follow a new one', async () => {
+  assert.deepEqual(parseMarkdown('see [[Plan B]].')[0], ['p', {}, 'see ', ['a', { href: '#', class: 'note-link', 'data-note': 'Plan B' }, 'Plan B'], '.'])
+  const device = makeDevice(await makeServer())
+  const plan = await device.addNote('text', { title: 'Plan [B]' })
+  const other = await device.addNote('text', { title: 'Other', body: 'a [[plan b]] b [[Else]] `x`' })
+  assert.equal(device.findByTitle('PLAN B').id, plan.id)
+  assert.equal(device.findByTitle('Plan'), undefined)
+  await device.update(plan.id, { title: 'Final' })
+  await device.renameLinks('Plan [B]', 'Final')
+  assert.equal(getField(device.get(other.id), 'body'), 'a [[Final]] b [[Else]] `x`')
+  // Still another one with the old title: the links stay with that
+  await device.addNote('text', { title: 'Final' })
+  await device.update(plan.id, { title: 'New' })
+  await device.renameLinks('Final', 'New')
+  assert.equal(getField(device.get(other.id), 'body'), 'a [[Final]] b [[Else]] `x`')
 })
 
 test('an encrypted Tomato Notes backup opens with its password', async () => {

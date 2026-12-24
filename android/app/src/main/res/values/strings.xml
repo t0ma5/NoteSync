@@ -155,7 +155,7 @@
     <string name="text_added">Added</string>
 
     <string name="remind_me">Remind me</string>
-    <string name="remind_text">It shows on top of your notes, the next time the app is open after that.</string>
+    <string name="remind_text">It shows on top of your notes, the next time the app is open after that. One that repeats comes back after Done, and a checklist is unchecked then.</string>
     <string name="reminder_set">Reminder: %1$s</string>
     <string name="reminder_at">Reminder · %1$s</string>
     <string name="reminder_removed">Reminder removed</string>
@@ -163,6 +163,26 @@
     <string name="tomorrow_morning">Tomorrow morning</string>
     <string name="in_a_week">In a week</string>
     <string name="pick_time">Pick a time</string>
+
+    <string name="once">Once</string>
+    <string name="every_day">Every day</string>
+    <string name="every_week">Every week</string>
+    <string name="every_month">Every month</string>
+    <string name="every_year">Every year</string>
+    <string name="again">Again %1$s</string>
+
+    <string name="link_note">Link to a note</string>
+    <string name="link_text">Typing [[ in the text opens this list too.</string>
+    <string name="link_none">There is no other note with a title.</string>
+    <string name="no_such_note">There is no note called “%1$s”</string>
+
+    <string name="app_lock">App lock</string>
+    <string name="lock_on">The app locks after a minute in the background. Widgets still show their note.</string>
+    <string name="lock_off">App lock is off</string>
+    <string name="lock_impossible">Set a screen lock on this phone first</string>
+    <string name="locked">Locked</string>
+    <string name="unlock">Unlock</string>
+    <string name="unlock_title">Unlock NoteSync</string>
 
     <string name="older_versions">Older versions</string>
     <string name="versions_text">What this note was before it was changed on this phone, or by a sync.</string>

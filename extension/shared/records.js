@@ -57,6 +57,33 @@ export class Clock {
 export const getField = (record, name) => record.f[name]?.[0]
 export const isGone = record => getField(record, 'gone') === true
 
+// When a reminder comes back after `time`, later than now, in local time. 0 = never.
+// repeat: day, week, year or month:<day>. It keeps the day, so one on the 31st is there again after a short month.
+export function nextTime(time, repeat, now = Date.now()) {
+  const day = Number(/^month:(\d{1,2})$/.exec(repeat)?.[1] ?? 0)
+  if (!['day', 'week', 'year'].includes(repeat) && day === 0) {
+    return 0
+  }
+  for (let i = 1; i < 40_000; i++) {
+    const next = new Date(time)
+    if (repeat === 'day' || repeat === 'week') {
+      next.setDate(next.getDate() + i * (repeat === 'week' ? 7 : 1))
+    } else {
+      const wanted = day || next.getDate()
+      next.setDate(1)
+      next.setMonth(next.getMonth() + i * (day ? 1 : 12))
+      next.setDate(Math.min(wanted, new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()))
+    }
+    if (next.getTime() > now) {
+      return next.getTime()
+    }
+  }
+  return 0
+}
+
+// Links between notes are written [[Title]]. This is a title as it is written there.
+export const linkName = title => title.replace(/[[\]\s]+/g, ' ').trim()
+
 // A new record object with some fields changed; fields that already have the value keep their stamp
 export function withFields(record, values, clock) {
   const f = { ...record.f }

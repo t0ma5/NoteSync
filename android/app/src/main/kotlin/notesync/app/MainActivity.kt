@@ -52,6 +52,9 @@ class NotesApp : Application(), LinkStore {
     private val ready = CompletableDeferred<Unit>()
     private var widgetUpdate: Job? = null
 
+    lateinit var lock: AppLock
+        private set
+
     // Null until everything is read, a moment after the start
     var notes by mutableStateOf<Notes?>(null)
         private set
@@ -125,6 +128,7 @@ class NotesApp : Application(), LinkStore {
 
     override fun onCreate() {
         super.onCreate()
+        lock = AppLock(this).also(::registerActivityLifecycleCallbacks)
         thread {
             val database = Database(this)
             val entries = database.load()
@@ -187,7 +191,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             LaunchedEffect(app.light) { setBars(app.light) }
             NotesTheme(app.light) {
-                NotesScreens(app.notes, app.sync, toOpen, { toOpen = null }, app.light, app.now, app.incoming, { app.incoming = null }) { app.light = it }
+                LockGate(app.lock) {
+                    NotesScreens(app.notes, app.sync, toOpen, { toOpen = null }, app.light, app.now, app.incoming, { app.incoming = null }) { app.light = it }
+                }
             }
         }
         lifecycleScope.launch {

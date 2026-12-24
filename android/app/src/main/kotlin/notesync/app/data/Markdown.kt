@@ -7,6 +7,8 @@ sealed interface Inline {
     data class Bold(val content: List<Inline>) : Inline
     data class Italic(val content: List<Inline>) : Inline
     data class Struck(val content: List<Inline>) : Inline
+    // To another note, by its title
+    data class NoteLink(val name: String) : Inline
     data class Link(val address: String, val content: List<Inline>) : Inline
 }
 
@@ -29,6 +31,7 @@ private class Pattern(regex: String, val make: (MatchResult) -> Inline) {
 private val INLINE = listOf(
     Pattern("""\\([\\`*_~\[\]()#+\-.!>])""") { Inline.Text(it.groupValues[1]) },
     Pattern("""`([^`]+)`""") { Inline.Code(it.groupValues[1]) },
+    Pattern("""\[\[([^\[\]\n]+)\]\]""") { Inline.NoteLink(it.groupValues[1].trim()) },
     Pattern("""\[([^\]]+)\]\(([^()\s]+)\)""") { link(it.groupValues[2], it.groupValues[1], it.value) },
     Pattern("""https?://[^\s<>]*[^\s<>.,;:!?)\]'"]""") { Inline.Link(it.value, listOf(Inline.Text(it.value))) },
     Pattern("""\*\*([^\s*](?:.*?[^\s*])?)\*\*""") { Inline.Bold(readInline(it.groupValues[1])) },

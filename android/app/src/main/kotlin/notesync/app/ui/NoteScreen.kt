@@ -63,8 +63,10 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
@@ -90,6 +92,19 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
     // Tags are read when the field is left, so a half-typed one doesn't become a tag
     var newTags by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var askDeleteDone by remember { mutableStateOf(false) }
+    var askLink by rememberSaveable { mutableStateOf(false) }
+    val firstTitle = rememberSaveable(id) { note.text("title") }
+    var typed by remember(id) { mutableStateOf(TextFieldValue(note.text("body"))) }
+    // Changed elsewhere, for example by a sync: the cursor stays about where it was
+    val body = note.text("body").let { if (it == typed.text) typed else TextFieldValue(it, TextRange(typed.selection.end.coerceAtMost(it.length))) }
+    val putLink = { name: String ->
+        val at = body.selection.end
+        val isOpen = body.text.startsWith("[[", at - 2)
+        val link = if (isOpen) "$name]]" else "[[$name]]"
+        typed = TextFieldValue(body.text.replaceRange(at, at, link), TextRange(at + link.length))
+        notes.update(id, "body" to typed.text)
+        askLink = false
+    }
     var showRemind by rememberSaveable { mutableStateOf(false) }
     var showVersions by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -108,6 +123,7 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
         notes.addRows(id, newRow)
         newRow = ""
         notes.deleteIfEmpty(id)
+        notes.get(id)?.let { notes.renameLinks(firstTitle, it.text("title")) }
     }
     val close = {
         finishNow()
@@ -154,7 +170,7 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
                 stringResource(if (pinned) R.string.unpin else R.string.pin),
                 { notes.update(id, "pinned" to !pinned) },
             )
-            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, share, { showRemind = true }, { showVersions = true }, { pickImages.launch(PickVisualMediaRequest(ImageOnly)) }, { addImages(context.copiedImages()) }, close)
+            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, share, { showRemind = true }, { showVersions = true }, { pickImages.launch(PickVisualMediaRequest(ImageOnly)) }, { addImages(context.copiedImages()) }, { askLink = true }.takeIf { type == TEXT && !formatted }, close)
         }
         LazyColumn(
             Modifier.page().weight(1f),
@@ -183,12 +199,19 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
             }
             if (type == TEXT) {
                 item("body") {
-                    val body = note.text("body")
                     val place = Modifier.fillMaxWidth().padding(horizontal = SidePadding, vertical = 8.dp).heightIn(min = 240.dp)
                     if (formatted) {
-                        SelectionContainer { MarkdownView(body, place) }
+                        SelectionContainer { MarkdownView(body.text, place) }
                     } else {
-                        PlainField(body, { notes.update(id, "body" to it) }, stringResource(R.string.text), place, stringResource(R.string.write), readOnly = readOnly)
+                        val change = { new: TextFieldValue ->
+                            val at = new.selection.end
+                            askLink = new.text.length == body.text.length + 1 && new.selection.collapsed && new.text.startsWith("[[", at - 2)
+                            typed = new
+                            if (new.text != body.text) {
+                                notes.update(id, "body" to new.text)
+                            }
+                        }
+                        BodyField(body, change, stringResource(R.string.text), stringResource(R.string.write), place, readOnly)
                     }
                 }
             } else {
@@ -221,6 +244,9 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
     shownImage?.let(notes::get)?.let { image ->
         ImageBox(notes, image, readOnly, scope, messages) { shownImage = null }
     }
+    if (askLink) {
+        LinkBox(notes, id, { askLink = false }, putLink)
+    }
     if (showRemind) {
         RemindBox(notes, note, messages) { showRemind = false }
     }
@@ -248,6 +274,8 @@ private fun NoteMenu(
     onVersions: () -> Unit,
     onAddImage: () -> Unit,
     onPasteImage: () -> Unit,
+    // Null where there is no text to put it into
+    onLink: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
     val resources = LocalResources.current
@@ -265,6 +293,7 @@ private fun NoteMenu(
             Choice(R.string.share, action = onShare),
             Choice(R.string.add_image, action = onAddImage).takeIf { !readOnly },
             Choice(R.string.paste_image, action = onPasteImage).takeIf { !readOnly && context.hasCopiedImage() },
+            onLink?.let { Choice(R.string.link_note, action = it) }.takeIf { !readOnly },
             Choice(R.string.remind_me, true.takeIf { (notes.get(id)?.number("remind") ?: 0) > 0 }, action = onRemind),
             Choice(R.string.older_versions, action = onVersions).takeIf { !readOnly },
             Choice(R.string.read_only, readOnly) { notes.update(id, "readOnly" to !readOnly) },

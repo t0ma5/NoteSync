@@ -1,8 +1,8 @@
 import { cleanImages } from '../shared/images.js'
-import { compareOrder, getField, newId, orderBetween } from '../shared/records.js'
+import { compareOrder, getField, linkName, newId, orderBetween } from '../shared/records.js'
 import { importBackup, LOCKED, needsPassword, openTomatoBackup } from './backup.js'
 import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
-import { askReminder, backupIfDue, isBackupOn, isDue, remindTime, saveBackup, setBackupOn, showTime, showVersions } from './extras.js'
+import { askNote, askReminder, backupIfDue, isBackupOn, isDue, remindTime, saveBackup, setBackupOn, showTime, showVersions } from './extras.js'
 import { renderMarkdown } from './markdown.js'
 import { addImages, forgetImages, isImage, showImages } from './pictures.js'
 import { openNotes, tellBackground } from './storage.js'
@@ -145,8 +145,68 @@ function renderReminders() {
   $('reminders').dataset.looks = looks
   $('reminders').replaceChildren(...due.map(note => h('div', { className: 'reminder' },
     h('button', { type: 'button', onclick: () => openEditor(note.id) }, h('span', { className: 'caps' }, `Reminder \u00b7 ${showTime(remindTime(note))}`), h('span', {}, nameOf(note))),
-    h('button', { type: 'button', className: 'text-button', onclick: () => change(note.id, { remind: 0 }) }, 'Done'))))
+    h('button', { type: 'button', className: 'text-button', onclick: () => finishReminder(note.id) }, 'Done'))))
 }
+
+async function finishReminder(id) {
+  const next = await engine.finishReminder(id)
+  refresh()
+  if (next > 0) {
+    showMessage(`Again ${showTime(next)}`)
+  }
+}
+
+// Links between notes, written [[Title]]
+
+async function followLink(name) {
+  const note = engine.findByTitle(name)
+  if (!note) {
+    showMessage(`There is no note called “${name}”`)
+    return
+  }
+  if (note.id !== open?.id) {
+    const cameFrom = open ? [...open.cameFrom, open.id] : []
+    openEditor(note.id)
+    open.cameFrom = cameFrom
+  }
+}
+
+// To the note with the link that led here, or to the list
+function goBack() {
+  // A second click, when it is closed already
+  if (!open) {
+    return
+  }
+  const { cameFrom } = open
+  closeEditor()
+  const last = cameFrom.findLastIndex(id => sortedNotes().some(note => note.id === id))
+  if (last >= 0) {
+    openEditor(cameFrom[last])
+    open.cameFrom = cameFrom.slice(0, last)
+  }
+}
+
+// typed: whether [[ is there already
+function insertLink(typed) {
+  const { id, body } = open
+  const at = body.selectionEnd
+  const names = [...new Set(sortedNotes().filter(note => note.id !== id).map(note => linkName(titleOf(note))).filter(Boolean))]
+  askNote(names, name => {
+    if (open?.id === id) {
+      body.focus()
+      body.setRangeText(typed ? `${name}]]` : `[[${name}]]`, at, at, 'end')
+      change(id, { body: body.value })
+    }
+  })
+}
+
+document.addEventListener('click', event => {
+  const link = event.target.closest?.('[data-note]')
+  if (link) {
+    event.preventDefault()
+    followLink(link.dataset.note)
+  }
+})
 
 // The list. Pinned notes show their content, the others only a line.
 
@@ -323,7 +383,7 @@ function openEditor(id, isNew = false) {
   finishEditor()
   const note = engine.get(id)
   const type = typeOf(note)
-  open = { id, type, rows: new Map(), markdown: type === 'text' && !isNew && Boolean(getField(note, 'body')) }
+  open = { id, type, firstTitle: titleOf(note), cameFrom: [], rows: new Map(), markdown: type === 'text' && !isNew && Boolean(getField(note, 'body')) }
 
   const field = (tag, name, properties) => h(tag, {
     ...properties,
@@ -344,6 +404,12 @@ function openEditor(id, isNew = false) {
   const content = h('div', { className: 'content' }, open.title, open.notice, open.images)
   if (type === 'text') {
     open.body = field('textarea', 'body', { className: 'body', placeholder: 'Write', 'aria-label': 'Text' })
+    open.body.addEventListener('input', event => {
+      const at = open.body.selectionEnd
+      if (event.data === '[' && open.body.value.slice(at - 2, at) === '[[') {
+        insertLink(true)
+      }
+    })
     open.preview = h('div', { className: 'markdown' })
     content.append(open.body, open.preview)
   } else {
@@ -384,7 +450,7 @@ function openEditor(id, isNew = false) {
   content.append(open.tags)
   editor.replaceChildren(
     h('div', { className: 'bar' },
-      iconButton('back', 'Back', () => closeEditor()), h('span', { className: 'space' }),
+      iconButton('back', 'Back', goBack), h('span', { className: 'space' }),
       type === 'text' && open.view, open.pin,
       iconButton('menu', 'More', event => openMenu(event.currentTarget, noteMenu(id)))),
     content)
@@ -563,8 +629,9 @@ function noteMenu(id) {
       showMessage('Copied')
     }],
     ['Share', () => share(id)],
-    ['Remind me', () => askReminder(engine, id, time => change(id, { remind: time })), remindTime(note) > 0 || undefined],
+    ['Remind me', () => askReminder(engine, id, (remind, repeat) => change(id, { remind, repeat })), remindTime(note) > 0 || undefined],
     !readOnly && ['Add image', () => chooseImage(id)],
+    !readOnly && open.type === 'text' && !open.markdown && ['Link to a note', () => insertLink(false)],
     !readOnly && ['Older versions', () => showVersions(engine, id, refresh)],
     ['Read only', () => change(id, { readOnly: !readOnly }), readOnly],
     done.length > 0 && !readOnly && null,
@@ -598,7 +665,7 @@ async function finishEditor() {
   if (!open) {
     return
   }
-  const { id, add } = open
+  const { id, add, firstTitle } = open
   open = null
   forgetImages()
   // A row that was typed but not confirmed with Enter
@@ -610,6 +677,8 @@ async function finishEditor() {
   // A new note that stayed empty is not worth keeping
   if (note && !getField(note, 'gone') && !engine.isShared(id) && !titleOf(note) && !getField(note, 'body') && rowsOf(id).length === 0 && engine.imagesOf(id).length === 0) {
     await engine.delete(id)
+  } else if (note && !getField(note, 'gone')) {
+    await engine.renameLinks(firstTitle, titleOf(note))
   }
   refresh()
 }

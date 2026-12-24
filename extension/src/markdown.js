@@ -3,6 +3,7 @@
 const INLINE = [
   [/\\([\\`*_~[\]()#+\-.!>])/, match => match[1]],
   [/`([^`]+)`/, match => ['code', {}, match[1]]],
+  [/\[\[([^[\]\n]+)\]\]/, match => ['a', { href: '#', class: 'note-link', 'data-note': match[1].trim() }, match[1].trim()]],
   [/\[([^\]]+)\]\(([^()\s]+)\)/, match => link(match[2], inline(match[1]), match[0])],
   [/https?:\/\/[^\s<>]*[^\s<>.,;:!?)\]'"]/, match => link(match[0], [match[0]], match[0])],
   [/\*\*([^\s*](?:.*?[^\s*])?)\*\*/, match => ['strong', {}, ...inline(match[1])]],

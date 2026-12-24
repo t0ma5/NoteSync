@@ -6,7 +6,9 @@
 // That record is one of the person's own, so all their devices get it. It also holds what each person decides for
 // themselves about the note, such as the pin.
 import { decryptRecord, deriveKeys, encryptRecord, fromBase64Url, newVaultKey, sha256, toBase64Url, toHex } from './crypto.js'
-import { compareOrder, getField, isGone, mergeRecords, mergeText, newId, orderBetween, sameRecord, stampDevice, withFields } from './records.js'
+import {
+  compareOrder, getField, isGone, linkName, mergeRecords, mergeText, newId, nextTime, orderBetween, sameRecord, stampDevice, withFields
+} from './records.js'
 
 const MAX_PUSH = 100
 const MAX_PUSH_CHARS = 1_500_000
@@ -14,7 +16,7 @@ const MAX_PUSH_CHARS = 1_500_000
 const MAX_RECORD_CHARS = 1_500_000
 const MAX_ROUNDS = 200
 const MAX_SHARES = 40
-const OWN_FIELDS = ['pinned', 'order', 'tags', 'trashed', 'readOnly', 'remind']
+const OWN_FIELDS = ['pinned', 'order', 'tags', 'trashed', 'readOnly', 'remind', 'repeat']
 
 export const emptyState = () => ({ epoch: null, cursor: 0, shares: {}, entries: {} })
 
@@ -224,6 +226,40 @@ export class Engine {
       return
     }
     await this.updateAll([...this.#contentOf(id).map(record => record.id), id], { gone: true })
+  }
+
+  // A reminder is done. One that repeats comes back, and a checklist starts anew with it. Returns when it is back, or 0.
+  async finishReminder(id, now = Date.now()) {
+    const note = this.get(id)
+    const next = nextTime(getField(note, 'remind'), getField(note, 'repeat') ?? '', now)
+    await this.update(id, { remind: next })
+    if (next > 0 && !getField(note, 'readOnly')) {
+      const done = this.records('item').filter(row => getField(row, 'note') === id && getField(row, 'done'))
+      await this.updateAll(done.map(row => row.id), { done: false })
+    }
+    return next
+  }
+
+  // The note that [[name]] links to
+  findByTitle(name) {
+    const wanted = linkName(name).toLowerCase()
+    return this.records('note').filter(note => !getField(note, 'trashed') && linkName(getField(note, 'title') ?? '').toLowerCase() === wanted)
+      .sort(compareOrder)[0]
+  }
+
+  // Links follow a note that got a new title. Not in shared notes: there they may mean a note of someone else.
+  async renameLinks(oldTitle, newTitle) {
+    const [from, to] = [linkName(oldTitle), linkName(newTitle)]
+    if (!from || !to || from === to || this.findByTitle(from)) {
+      return
+    }
+    for (const note of this.records('note')) {
+      const body = getField(note, 'body') ?? ''
+      const changed = body.replace(/\[\[([^[\]\n]+)\]\]/g, (link, name) => linkName(name).toLowerCase() === from.toLowerCase() ? `[[${to}]]` : link)
+      if (changed !== body && !this.isShared(note.id)) {
+        await this.update(note.id, { body: changed })
+      }
+    }
   }
 
   // Sharing. Whoever has the key of a shared note can read and change it.

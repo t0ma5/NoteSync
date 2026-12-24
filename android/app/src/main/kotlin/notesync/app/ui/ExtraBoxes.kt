@@ -9,13 +9,16 @@ import android.text.format.DateUtils
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -43,6 +47,7 @@ import notesync.app.R
 import notesync.app.data.Notes
 import notesync.app.data.Record
 import notesync.app.data.Version
+import notesync.app.data.linkName
 
 private const val MORNING = 9
 private const val EVENING = 18
@@ -54,6 +59,8 @@ private fun LocalDateTime.toMillis() = atZone(ZoneId.systemDefault()).toInstant(
 
 private fun at(days: Long, hour: Int) = LocalDateTime.now().toLocalDate().plusDays(days).atTime(LocalTime.of(hour, 0))
 
+private val Repeats = listOf("" to R.string.once, "day" to R.string.every_day, "week" to R.string.every_week, "month" to R.string.every_month, "year" to R.string.every_year)
+
 // The reminder shows while the app is open, not in the system
 @Composable
 fun RemindBox(notes: Notes, note: Record, messages: Messages, onClose: () -> Unit) {
@@ -61,8 +68,10 @@ fun RemindBox(notes: Notes, note: Record, messages: Messages, onClose: () -> Uni
     val resources = LocalResources.current
     val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val now = note.number("remind")
+    var repeat by remember { mutableStateOf(note.text("repeat").substringBefore(':')) }
     val set = { time: Long ->
-        notes.update(note.id, "remind" to time)
+        val value = if (repeat == "month") "month:${Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).dayOfMonth}" else repeat
+        notes.update(note.id, "remind" to time, "repeat" to if (time == 0L) "" else value)
         messages.show(if (time == 0L) resources.getString(R.string.reminder_removed) else resources.getString(R.string.reminder_set, formatTime(context, time)))
         onClose()
     }
@@ -83,6 +92,13 @@ fun RemindBox(notes: Notes, note: Record, messages: Messages, onClose: () -> Uni
         ),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                for ((value, name) in Repeats) {
+                    Box(Modifier.selectable(value == repeat, role = Role.RadioButton) { repeat = value }.heightIn(min = 48.dp), Alignment.Center) {
+                        Caps(stringResource(name), color = if (value == repeat) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             val evening = at(0, EVENING)
             if (evening > LocalDateTime.now()) {
                 LineButton(stringResource(R.string.this_evening), { set(evening.toMillis()) }, Modifier.fillMaxWidth())
@@ -96,7 +112,15 @@ fun RemindBox(notes: Notes, note: Record, messages: Messages, onClose: () -> Uni
 
 // One whose time has come. It stays on top of the list until it is done.
 @Composable
-fun Reminder(notes: Notes, note: Record, onOpen: () -> Unit) {
+fun Reminder(notes: Notes, note: Record, messages: Messages, onOpen: () -> Unit) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val finish = {
+        val next = notes.finishReminder(note.id)
+        if (next > 0) {
+            messages.show(resources.getString(R.string.again, formatTime(context, next)))
+        }
+    }
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.page().padding(horizontal = SidePadding, vertical = 6.dp).border(1.dp, colors.outline).clickable(onClick = onOpen).padding(start = 14.dp),
@@ -107,7 +131,7 @@ fun Reminder(notes: Notes, note: Record, onOpen: () -> Unit) {
             Caps(stringResource(R.string.reminder_at, formatTime(LocalContext.current, note.number("remind"))), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             Text(nameOf(notes, note).ifEmpty { stringResource(R.string.untitled) }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
         }
-        LineButton(stringResource(R.string.done), { notes.update(note.id, "remind" to 0) }, Modifier.padding(6.dp))
+        LineButton(stringResource(R.string.done), finish, Modifier.padding(6.dp))
     }
 }
 
@@ -162,6 +186,18 @@ fun VersionsBox(notes: Notes, id: String, messages: Messages, onClose: () -> Uni
         ),
     ) {
         SelectionContainer { Text(version.content.text, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+// onChoose gets the name for the link
+@Composable
+fun LinkBox(notes: Notes, id: String, onClose: () -> Unit, onChoose: (String) -> Unit) {
+    val names = notes.list().filter { it.id != id }.map { linkName(it.text("title")) }.filter { it.isNotEmpty() }.distinct()
+    ActionBox(
+        stringResource(R.string.link_note), stringResource(if (names.isEmpty()) R.string.link_none else R.string.link_text), onClose,
+        listOf(Action(stringResource(R.string.cancel), onClick = onClose)),
+    ) {
+        Choices(names, { Line(it) }, null, onChoose)
     }
 }
 

@@ -26,8 +26,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,6 +101,8 @@ fun NotesScreens(
     var isNew by rememberSaveable { mutableStateOf(false) }
     var showSync by rememberSaveable { mutableStateOf(false) }
     var showPeople by rememberSaveable { mutableStateOf(false) }
+    // The notes whose links led to the open one
+    var cameFrom by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     // Saves what is typed in the open note but not added yet
     val finishNote = remember { mutableStateOf({}) }
     var addShared by rememberSaveable { mutableStateOf(false) }
@@ -119,6 +123,7 @@ fun NotesScreens(
                 if (id != null && id != openId) {
                     finishNote.value()
                     isNew = false
+                    cameFrom = emptyList()
                     openId = id
                 }
                 onOpened()
@@ -135,15 +140,40 @@ fun NotesScreens(
                 }
                 Unit
             }
-            val note = openId?.let(notes::get)?.takeIf { it.number("trashed") == 0L }
-            if (note == null) {
-                val files = rememberBackupFiles(notes, sync, messages)
-                ListScreen(notes, listState, messages, files, pasteNew, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, now, light, onLight) { id, new ->
-                    openId = id
-                    isNew = new
+            val resources = LocalResources.current
+            val follow = remember<(String) -> Unit>(notes, messages) {
+                { name: String ->
+                    val target = notes.findByTitle(name)?.id
+                    val from = openId
+                    if (target == null) {
+                        messages.show(resources.getString(R.string.no_such_note, name))
+                    } else if (target != from) {
+                        finishNote.value()
+                        cameFrom = if (from == null) emptyList() else cameFrom + from
+                        isNew = false
+                        openId = target
+                    }
                 }
-            } else {
-                NoteScreen(notes, note, isNew, scope, messages, finishNote, { shareId = note.id }) { openId = null }
+            }
+            val goBack = {
+                val last = cameFrom.indexOfLast { notes.get(it)?.number("trashed") == 0L }
+                isNew = false
+                openId = cameFrom.getOrNull(last)
+                cameFrom = cameFrom.take(last.coerceAtLeast(0))
+            }
+            val note = openId?.let(notes::get)?.takeIf { it.number("trashed") == 0L }
+            CompositionLocalProvider(LocalOpenNote provides follow) {
+                if (note == null) {
+                    val files = rememberBackupFiles(notes, sync, messages)
+                    ListScreen(notes, listState, messages, files, pasteNew, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, now, light, onLight) { id, new ->
+                        openId = id
+                        isNew = new
+                    }
+                } else {
+                    key(note.id) {
+                        NoteScreen(notes, note, isNew, scope, messages, finishNote, { shareId = note.id }, goBack)
+                    }
+                }
             }
             if (showSync) {
                 SyncBox(sync, scope, messages) { showSync = false }

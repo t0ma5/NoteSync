@@ -2,6 +2,8 @@
 package notesync.app.data
 
 import java.security.SecureRandom
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -61,6 +63,34 @@ fun json(value: Any?): JsonElement = when (value) {
     is List<*> -> JsonArray(value.map(::json))
     else -> error("Not a value for a field: $value")
 }
+
+// When a reminder comes back after `time`, later than now, in local time. 0 = never.
+// repeat: day, week, year or month:<day>. It keeps the day, so one on the 31st is there again after a short month.
+fun nextTime(time: Long, repeat: String, now: Long): Long {
+    val zone = ZoneId.systemDefault()
+    val start = Instant.ofEpochMilli(time).atZone(zone).toLocalDateTime()
+    val day = REPEAT_MONTH.find(repeat)?.groupValues?.get(1)?.toInt() ?: 0
+    for (i in 1L..40_000L) {
+        val next = when {
+            repeat == "day" -> start.plusDays(i)
+            repeat == "week" -> start.plusWeeks(i)
+            repeat == "year" -> start.plusYears(i)
+            day > 0 -> start.withDayOfMonth(1).plusMonths(i).let { it.withDayOfMonth(minOf(day, it.toLocalDate().lengthOfMonth())) }
+            else -> return 0
+        }.atZone(zone).toInstant().toEpochMilli()
+        if (next > now) {
+            return next
+        }
+    }
+    return 0
+}
+
+private val REPEAT_MONTH = Regex("""^month:(\d{1,2})$""")
+
+// Links between notes are written [[Title]]. This is a title as it is written there.
+fun linkName(title: String) = title.replace(BRACKETS, " ").trim()
+
+private val BRACKETS = Regex("""[\[\]\s]+""")
 
 // Makes stamps that only go up, also when the device's clock is set back or runs behind another device
 class Clock(private val device: String, private var last: String = "", private val time: () -> Long = System::currentTimeMillis) {

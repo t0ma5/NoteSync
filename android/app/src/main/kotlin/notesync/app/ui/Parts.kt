@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -156,6 +157,30 @@ fun PlainField(
             Box {
                 if (value.isEmpty()) {
                     Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant, style = style)
+                }
+                field()
+            }
+        },
+    )
+}
+
+// The text of a note. It knows where the cursor is, so something can be put there.
+@Composable
+fun BodyField(value: TextFieldValue, onChange: (TextFieldValue) -> Unit, label: String, placeholder: String, modifier: Modifier, readOnly: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.bodyLarge
+    BasicTextField(
+        value,
+        onChange,
+        if (value.text.isEmpty()) modifier.semantics { contentDescription = label } else modifier,
+        readOnly = readOnly,
+        textStyle = style.copy(color = colors.onSurface),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        cursorBrush = SolidColor(colors.onSurface),
+        decorationBox = { field ->
+            Box {
+                if (value.text.isEmpty()) {
+                    Text(placeholder, color = colors.onSurfaceVariant, style = style)
                 }
                 field()
             }

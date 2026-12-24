@@ -80,6 +80,12 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
   browser, right-click a marked text, a link or a page → Save to NoteSync.
 - **Reminders:** note menu → Remind me. A due one stays on top of the list until it is done. They only show while the
   notes are open; there are no system notifications.
+- **Reminders that repeat:** every day, week, month or year. After Done it comes back at the next time, and a checklist is
+  unchecked then.
+- **Links between notes:** type `[[` in a text note and choose one, or note menu → Link to a note. It is written `[[Title]]` and
+  can be tapped in View. When the other note gets a new title, links to it follow, except those in shared notes.
+- **App lock** (Android menu): asks for the fingerprint, face or PIN of the phone, at the start and after a minute in the
+  background. Widgets still show their note.
 - **Older versions:** note menu → Older versions. One is kept when a note is changed again after 10 minutes, or when a
   lot is deleted at once; up to 20 for each note. Every device keeps its own, they are not synced.
 - **Weekly backup:** a file in the folder for downloads, under `NoteSync`. It can be turned off in the menu. It runs

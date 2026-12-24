@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import notesync.app.LockGate
 import notesync.app.NotesApp
 import notesync.app.R
 import notesync.app.data.Notes
@@ -60,13 +61,15 @@ class WidgetActivity : ComponentActivity() {
         val settings = WidgetSettings(this)
         setContent {
             NotesTheme(app.light) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    val notes = app.notes ?: return@Surface
-                    WidgetChoice(notes, settings.look(widget)) { note, look ->
-                        settings.save(widget, note, look)
-                        showWidgets(this, notes)
-                        setResult(Activity.RESULT_OK, result)
-                        finish()
+                LockGate(app.lock) {
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        val notes = app.notes ?: return@Surface
+                        WidgetChoice(notes, settings.look(widget)) { note, look ->
+                            settings.save(widget, note, look)
+                            showWidgets(this, notes)
+                            setResult(Activity.RESULT_OK, result)
+                            finish()
+                        }
                     }
                 }
             }

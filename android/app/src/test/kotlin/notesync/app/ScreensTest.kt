@@ -1,17 +1,21 @@
 package notesync.app
 
+import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.net.Uri
 import android.os.Looper
+import android.os.SystemClock
 import android.view.inspector.WindowInspector
 import androidx.activity.compose.setContent
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -289,6 +293,53 @@ class ScreensTest {
         rule.onNodeWithText("REMOVE").performClick()
         rule.waitForIdle()
         assertTrue(notes.imagesOf(note).isEmpty())
+    }
+
+    @Test
+    fun `a link leads to the other note and back`() {
+        fill()
+        rule.onNodeWithText("Trip to Tampere").performClick()
+        rule.onNodeWithText("EDIT").performClick()
+        rule.onNode(hasSetTextAction() and hasText("# Plan", substring = true)).performTextInput("[")
+        rule.onNode(hasSetTextAction() and hasText("# Plan", substring = true)).performTextInput("[")
+        rule.onNodeWithText("Link to a note").assertIsDisplayed()
+        picture("link")
+        rule.onAllNodesWithText("Work").onLast().performClick()
+        rule.waitForIdle()
+        val trip = notes.list().single { it.text("title") == "Trip to Tampere" }
+        assertTrue(trip.text("body"), "[[Work]]" in trip.text("body"))
+        // By itself, so a tap in the middle of the line hits it
+        rule.runOnIdle { notes.update(trip.id, "body" to "[[Work]]") }
+        rule.onNodeWithText("VIEW").performClick()
+        rule.onNode(hasText("Work") and !hasSetTextAction()).performTouchInput { click(Offset(10f, centerY)) }
+        rule.onNodeWithText("Call Mika").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Trip to Tampere").assertIsDisplayed()
+        rule.onNodeWithText("EDIT").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithContentDescription("New note").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the app lock hides the notes, and the open one is still there afterwards`() {
+        fill()
+        openMenu("App lock")
+        rule.onNodeWithText("Set a screen lock on this phone first").assertIsDisplayed()
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        openMenu("App lock")
+        assertTrue(app.lock.isOn)
+        rule.onNodeWithText("Work").performClick()
+        rule.onNodeWithContentDescription("Add a row").performTextInput("Half typed")
+        rule.runOnIdle { app.lock.onActivityStopped(rule.activity) }
+        rule.runOnIdle { app.lock.comeBack(SystemClock.elapsedRealtime() + 1_000) }
+        assertEquals(false, app.lock.isLocked)
+        rule.runOnIdle { app.lock.comeBack(SystemClock.elapsedRealtime() + 61_000) }
+        rule.onNodeWithText("LOCKED").assertIsDisplayed()
+        rule.onNodeWithText("Call Mika").assertDoesNotExist()
+        picture("locked")
+        rule.runOnIdle { app.lock.unlock() }
+        rule.onNodeWithText("Half typed").assertIsDisplayed()
+        rule.runOnIdle { app.lock.turn(false) }
     }
 
     private fun openMenu(name: String) {

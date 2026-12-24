@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,6 +48,9 @@ import notesync.app.data.Block
 import notesync.app.data.Inline
 import notesync.app.data.Item
 import notesync.app.data.parseMarkdown
+
+// Opens the note with this title
+val LocalOpenNote = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 @Composable
 fun MarkdownView(text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyLarge) {
@@ -126,22 +130,26 @@ private fun Mark(list: Block.Items, index: Int, item: Item, style: TextStyle, co
     }
 }
 
+private val Underlined = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
+
 @Composable
 private fun styled(content: List<Inline>): AnnotatedString {
     val codeBackground = MaterialTheme.colorScheme.surfaceContainer
-    return remember(content, codeBackground) { buildAnnotatedString { add(content, codeBackground) } }
+    val openNote = LocalOpenNote.current
+    return remember(content, codeBackground, openNote) { buildAnnotatedString { add(content, codeBackground, openNote) } }
 }
 
-private fun AnnotatedString.Builder.add(content: List<Inline>, codeBackground: Color) {
+private fun AnnotatedString.Builder.add(content: List<Inline>, codeBackground: Color, openNote: (String) -> Unit) {
     for (part in content) {
         when (part) {
             is Inline.Text -> append(part.text)
             is Inline.Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)) { append(part.text) }
-            is Inline.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { add(part.content, codeBackground) }
-            is Inline.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { add(part.content, codeBackground) }
-            is Inline.Struck -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { add(part.content, codeBackground) }
-            is Inline.Link -> withLink(LinkAnnotation.Url(part.address, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline)))) {
-                add(part.content, codeBackground)
+            is Inline.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { add(part.content, codeBackground, openNote) }
+            is Inline.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { add(part.content, codeBackground, openNote) }
+            is Inline.Struck -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { add(part.content, codeBackground, openNote) }
+            is Inline.NoteLink -> withLink(LinkAnnotation.Clickable("note", Underlined) { openNote(part.name) }) { append(part.name) }
+            is Inline.Link -> withLink(LinkAnnotation.Url(part.address, Underlined)) {
+                add(part.content, codeBackground, openNote)
             }
         }
     }

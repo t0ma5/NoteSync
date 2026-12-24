@@ -58,6 +58,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import notesync.app.NotesApp
 import notesync.app.R
 import notesync.app.data.CHECKLIST
 import notesync.app.data.COUNTER
@@ -89,6 +90,8 @@ fun ListScreen(
     onOpen: (id: String, isNew: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
+    val lock = (context.applicationContext as NotesApp).lock
     var inBin by rememberSaveable { mutableStateOf(false) }
     var words by rememberSaveable { mutableStateOf<String?>(null) }
     var chosenTag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -150,6 +153,14 @@ fun ListScreen(
                             Choice(R.string.import_backup, divider = true, action = files.open),
                             Choice(R.string.save_backup, action = files.save),
                             files.weekly?.let { Choice(R.string.weekly_backup, it, action = files.onWeekly) },
+                            Choice(R.string.app_lock, lock.isOn) {
+                                if (lock.isPossible) {
+                                    lock.turn(!lock.isOn)
+                                    messages.show(resources.getString(if (lock.isOn) R.string.lock_on else R.string.lock_off))
+                                } else {
+                                    messages.show(resources.getString(R.string.lock_impossible))
+                                }
+                            },
                             Choice(R.string.light_theme, light, divider = true) { onLight(!light) },
                         )
                     }
@@ -162,7 +173,7 @@ fun ListScreen(
         if (!inBin) {
             // The others come up once these are done
             for (note in notes.list().filter { it.number("remind") in 1..now }.sortedBy { it.number("remind") }.take(MAX_REMINDERS)) {
-                Reminder(notes, note) { onOpen(note.id, false) }
+                Reminder(notes, note, messages) { onOpen(note.id, false) }
             }
         }
         if (ids.isEmpty()) {

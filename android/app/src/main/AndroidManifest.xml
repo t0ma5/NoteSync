@@ -5,6 +5,9 @@
     <!-- Only for the sync, and only once a pairing code was entered -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- For the app lock -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
     <!-- No backup to Google: a copy restored on a second phone would sync as if it were the first one -->
     <application
         android:name=".NotesApp"

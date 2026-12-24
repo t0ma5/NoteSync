@@ -235,7 +235,7 @@ header {
 #question::backdrop { background: rgb(0 0 0 / 60%); }
 #question h2 { margin: 0 0 12px; font-size: 15px; font-weight: 500; }
 #question p { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
-#question input { width: 100%; margin-bottom: 20px; padding: 9px 12px; border: 1px solid var(--line); background: var(--field); }
+#question input, #question select { width: 100%; margin-bottom: 20px; padding: 9px 12px; border: 1px solid var(--line); background: var(--field); }
 
 .qr { display: block; width: 100%; height: auto; margin-bottom: 20px; background: #fff; }
 .qr path { stroke: none; fill: #000; }

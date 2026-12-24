@@ -248,6 +248,19 @@ try {
   await pageA.run("button('Done', $('#reminders')).click(); await wait(300); if ($('.reminder')) throw new Error('still there')")
   console.log('a reminder stays on top until it is done')
 
+  // One that repeats, and a link from one note to another
+  await pageA.run(`button('Plan').click(); await wait(200); button('More').click(); await wait(100); button('Remind me').click(); await wait(200)
+    $('#question select').value = 'day'; type($('#question input'), '2026-01-02T09:00'); button('Set').click(); await wait(300)
+    if ($('#editor .body').hidden) button('Edit').click(); await wait(100)
+    const body = $('#editor .body'); body.focus(); body.setSelectionRange(0, 0); document.execCommand('insertText', false, '['); document.execCommand('insertText', false, '['); await wait(200)`)
+  await pageA.picture('link')
+  assert.equal(await pageA.run(`button('Shopping', $('#question')).click(); await wait(300); return $('#editor .body').value.slice(0, 12)`), '[[Shopping]]')
+  assert.equal(await pageA.run(`button('View').click(); await wait(100); $('.note-link').click(); await wait(300); return $('#editor .title').value`), 'Shopping')
+  assert.equal(await pageA.run(`button('Back').click(); await wait(300); return $('#editor .title').value`), 'Plan')
+  await pageA.run(`button('Back').click(); await wait(300); button('Done', $('#reminders')).click(); await wait(300)
+    if ($('.reminder')) throw new Error('still there'); if (!$('#snackbar').textContent.startsWith('Again ')) throw new Error($('#snackbar').textContent)`)
+  console.log('a daily reminder comes back, and a link opens the other note')
+
   // A screenshot from the clipboard, into the open note and, without one, into a new note
   const paste = `
     const canvas = new OffscreenCanvas(3000, 1500); const paint = canvas.getContext('2d')

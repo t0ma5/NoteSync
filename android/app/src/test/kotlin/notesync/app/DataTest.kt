@@ -2,6 +2,8 @@ package notesync.app
 
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -44,6 +46,7 @@ import notesync.app.data.mergeRecords
 import notesync.app.data.needsPassword
 import notesync.app.data.newDeviceId
 import notesync.app.data.newId
+import notesync.app.data.nextTime
 import notesync.app.data.openTomatoBackup
 import notesync.app.data.orderBetween
 import notesync.app.data.parseMarkdown
@@ -314,6 +317,47 @@ class DataTest {
         notes.images.keepOnly(emptySet())
         assertTrue(!notes.images.has(image) && notes.images.unsent().isEmpty())
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { notes.images.file("../../notes.db") }
+    }
+
+    @Test
+    fun `a reminder that repeats comes back`() {
+        fun at(month: Int, day: Int, hour: Int = 9, year: Int = 2026) = LocalDateTime.of(year, month, day, hour, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val start = at(1, 31)
+        assertEquals(at(2, 1), nextTime(start, "day", start))
+        assertEquals(at(2, 14), nextTime(start, "week", at(2, 8)))
+        assertEquals(at(2, 28), nextTime(start, "month:31", start))
+        assertEquals(at(3, 31), nextTime(at(2, 28), "month:31", at(2, 28, 10)))
+        assertEquals(at(2, 28, year = 2029), nextTime(at(2, 29, year = 2028), "year", at(2, 29, year = 2028)))
+        assertEquals(listOf(0L, 0L, 0L, 0L), listOf("", "month:0", "hour", "month").map { nextTime(start, it, start) })
+
+        val id = notes.addNote(CHECKLIST, null)
+        notes.addRows(id, "Kitchen")
+        notes.update(notes.rows(id).single().id, "done" to true)
+        notes.update(id, "remind" to start, "repeat" to "week")
+        assertEquals(at(2, 7), notes.finishReminder(id, start + 1))
+        assertFalse(notes.rows(id).single().flag("done"))
+        notes.update(id, "repeat" to "")
+        assertEquals(0L, notes.finishReminder(id))
+        assertEquals(0L, notes.get(id)!!.number("remind"))
+    }
+
+    @Test
+    fun `links between notes find them by title and follow a new one`() {
+        assertEquals(Block.Paragraph(listOf(Inline.Text("see "), Inline.NoteLink("Plan B"), Inline.Text("."))), parseMarkdown("see [[Plan B]].").first())
+        val plan = notes.addNote(TEXT, null)
+        notes.update(plan, "title" to "Plan [B]")
+        val other = notes.addNote(TEXT, null)
+        notes.update(other, "title" to "Other", "body" to "a [[plan b]] b [[Else]] `x`")
+        assertEquals(plan, notes.findByTitle("PLAN B")?.id)
+        assertNull(notes.findByTitle("Plan"))
+        notes.update(plan, "title" to "Final")
+        notes.renameLinks("Plan [B]", "Final")
+        assertEquals("a [[Final]] b [[Else]] `x`", notes.get(other)!!.text("body"))
+        // Still another one with the old title: the links stay with that
+        notes.update(notes.addNote(TEXT, null), "title" to "Final")
+        notes.update(plan, "title" to "New")
+        notes.renameLinks("Final", "New")
+        assertEquals("a [[Final]] b [[Else]] `x`", notes.get(other)!!.text("body"))
     }
 
     @Test
