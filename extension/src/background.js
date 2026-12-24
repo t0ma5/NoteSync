@@ -37,13 +37,14 @@ async function syncOnce() {
       return response.json()
     }
     await engine.load()
-    const { unreadable } = await engine.sync()
+    let result = await engine.sync()
+    const { unreadable } = result
     if (link.joined) {
       await engine.deleteDoubles(link.joined)
-      await engine.sync()
+      result = await engine.sync()
       await setMeta('link', { code: link.code })
     }
-    await setMeta('status', { time: Date.now(), problem: unreadable > 0 ? 'unreadable' : null })
+    await setMeta('status', { time: Date.now(), problem: unreadable > 0 ? 'unreadable' : result.tooLong > 0 ? 'tooLong' : null })
   } catch (error) {
     const last = await getMeta('status')
     await setMeta('status', { time: last?.time ?? null, problem: error instanceof Refused ? 'refused' : 'offline' })
@@ -83,6 +84,9 @@ const link = code => inTurn(async () => {
   await syncOnce()
   engine.channel.postMessage('status')
 })
+
+// What was still waiting when the browser was closed
+chrome.runtime.onStartup.addListener(sync)
 
 let timer
 chrome.runtime.onMessage.addListener((message, sender, answer) => {

@@ -323,6 +323,32 @@ class SyncTest {
     }
 
     @Test
+    fun `a note that is too long stays here and holds nothing up`() = runBlocking {
+        connect()
+        val id = pc.addText("x".repeat(1_200_000))
+        pc.addText("short")
+        pc.sync.sync()
+        phone.sync.sync()
+        assertEquals(Problem.TOO_LONG, pc.sync.status.problem)
+        assertEquals(listOf("short"), phone.bodies())
+        pc.notes.update(id, "body" to "shorter")
+        syncAll()
+        assertEquals(listOf("short", "shorter"), phone.bodies())
+    }
+
+    @Test
+    fun `rows added to a note that was deleted for good go too`() = runBlocking {
+        connect()
+        val id = pc.notes.addNote(CHECKLIST, null)
+        syncAll()
+        pc.notes.delete(listOf(id))
+        phone.notes.addRows(id, "late")
+        syncAll()
+        val restarted = Notes(phone.memory.saved.values.toList(), Clock(newDeviceId()), phone.memory)
+        assertTrue(restarted.records("item").isEmpty())
+    }
+
+    @Test
     fun `quick changes go out together after a pause`() = runTest {
         val device = Device(server, backgroundScope)
         device.sync.connect(CODE)

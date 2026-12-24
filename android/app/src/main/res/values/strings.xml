@@ -99,6 +99,7 @@
     <string name="sync_offline">The server can’t be reached. Changes wait here.</string>
     <string name="sync_refused">The server refused this code.</string>
     <string name="sync_unreadable">Some notes on the server can’t be read with this code.</string>
+    <string name="sync_too_long">A note is too long to sync (about 1 MB is the most). Everything else is synced.</string>
     <string name="offline">Offline</string>
     <string name="not_synced">Not synced</string>
 </resources>

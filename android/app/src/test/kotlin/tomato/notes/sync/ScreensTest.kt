@@ -29,12 +29,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import tomato.notes.sync.data.CHECKLIST
+import tomato.notes.sync.data.Clock
 import tomato.notes.sync.data.Database
 import tomato.notes.sync.data.Notes
 import tomato.notes.sync.data.Problem
+import tomato.notes.sync.data.Record
 import tomato.notes.sync.data.SyncState
 import tomato.notes.sync.data.TEXT
 import tomato.notes.sync.data.importBackup
+import tomato.notes.sync.data.with
 
 // Runs the real app without a phone, and saves pictures of it in build/screenshots
 @RunWith(RobolectricTestRunner::class)
@@ -177,6 +180,13 @@ class ScreensTest {
         rule.waitUntil { !app.sync!!.isLinked }
         assertEquals(6, notes.list().size)
         assertEquals(null, app.code)
+    }
+
+    @Test
+    fun `a very long note is read back`() {
+        val text = "ğ🍅 long ".repeat(300_000)
+        rule.runOnIdle { notes.adopt(listOf(Record("0123456789abcdefghij", "note").with(mapOf("type" to TEXT, "body" to text, "trashed" to 1), Clock("device01")))) }
+        rule.waitUntil(20_000) { Database(app).use { it.load() }.singleOrNull()?.record?.text("body") == text }
     }
 
     @Test

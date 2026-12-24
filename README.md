@@ -18,6 +18,15 @@ Notes and checklists that sync, encrypted, between an Android app and a browser 
 `brave://extensions` → Developer mode → Load unpacked → the `extension` folder. After changing a file, reload it there.
 Notes stay in the browser until sync is set up, so removing the extension deletes them: save a backup first.
 
+## Deploy the server
+
+1. `node tools/new-vault.mjs https://<address>` makes the pairing code and the server's secrets, in `.tools/`.
+2. Put the address into `worker/wrangler.jsonc` as `"routes": [{ "pattern": "<address>", "custom_domain": true }]`.
+3. In `worker/`: `npx wrangler deploy --secrets-file ../.tools/secrets.json`
+4. In the extension: menu → Sync, paste the code. Then Add phone, and scan it with the app.
+
+Keep the pairing code somewhere safe: whoever has it can read the notes, and without it a new device can't join.
+
 ## Runtime check
 
 `tools/runtime-check.mjs` syncs two devices through the Worker in Cloudflare's runtime on this PC, and
@@ -26,4 +35,6 @@ Notes stay in the browser until sync is set up, so removing the extension delete
 On Windows ARM the runtime has no version of its own. In `.tools/workerd`, run
 `npm pack @cloudflare/workerd-windows-64@<version of node_modules/workerd>` and unpack it there.
 
-Still to do: pairing and sync between them, Android widget, deploy of the server.
+On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's code through the same Worker.
+
+Still to do: deploy of the server, Android widget.

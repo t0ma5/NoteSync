@@ -77,7 +77,6 @@ class NotesApp : Application(), LinkStore {
                 val loaded = Notes(entries, Clock(device), database, syncState)
                 sync = Sync(loaded, this@NotesApp, scope)
                 notes = loaded
-                syncNow()
             }
         }
     }
@@ -97,8 +96,11 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
-                    app.syncNow()
-                    delay(SYNC_EVERY)
+                    // Null while the notes are still being read
+                    if (app.sync != null) {
+                        app.syncNow()
+                    }
+                    delay(if (app.sync == null) 100 else SYNC_EVERY)
                 }
             }
         }
@@ -107,7 +109,10 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // What was changed just now goes out before Android puts the app to sleep
-        (application as NotesApp).syncNow()
+        val app = application as NotesApp
+        if (app.notes?.unsent()?.isNotEmpty() == true) {
+            app.syncNow()
+        }
     }
 
     private fun setBars(light: Boolean) {

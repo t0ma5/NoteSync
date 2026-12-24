@@ -28,11 +28,13 @@ import kotlinx.serialization.json.long
 
 private const val MAX_PUSH = 100
 private const val MAX_PUSH_CHARS = 1_500_000
+// The server takes no bigger record. One like that waits here and must not hold up the others.
+private const val MAX_RECORD_CHARS = 1_500_000
 private const val MAX_ROUNDS = 200
 private const val WAIT_AFTER_CHANGE = 2_000L
 private const val TIMEOUT = 30_000
 
-enum class Problem { OFFLINE, REFUSED, UNREADABLE }
+enum class Problem { OFFLINE, REFUSED, UNREADABLE, TOO_LONG }
 
 data class SyncStatus(val time: Long? = null, val problem: Problem? = null)
 
@@ -128,7 +130,12 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
                 unreadable += exchange(pairing, keys)
                 store.joined = null
             }
-            if (unreadable > 0) Problem.UNREADABLE else null
+            when {
+                unreadable > 0 -> Problem.UNREADABLE
+                // Only what is too long can be left; anything typed just now follows by itself
+                notes.unsent().any { keys.encrypt(it.record).length > MAX_RECORD_CHARS } -> Problem.TOO_LONG
+                else -> null
+            }
         } catch (_: RefusedException) {
             Problem.REFUSED
         } catch (_: IOException) {
@@ -150,12 +157,17 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
 
     private class Change(val record: Record, val base: Long, val data: String)
 
-    private fun encryptChanges(unsent: List<Entry>, keys: Keys): List<Change> {
+    // Those that are too long go into tooLong
+    private fun encryptChanges(unsent: List<Entry>, keys: Keys, tooLong: MutableSet<Record>): List<Change> {
         val changes = mutableListOf<Change>()
         var chars = 0
-        for (entry in unsent.take(MAX_PUSH)) {
+        for (entry in unsent) {
             val data = keys.encrypt(entry.record)
-            if (changes.isNotEmpty() && chars + data.length > MAX_PUSH_CHARS) {
+            if (data.length > MAX_RECORD_CHARS) {
+                tooLong += entry.record
+                continue
+            }
+            if (changes.size == MAX_PUSH || (changes.isNotEmpty() && chars + data.length > MAX_PUSH_CHARS)) {
                 break
             }
             changes += Change(entry.record, entry.seq, data)
@@ -170,7 +182,8 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         repeat(MAX_ROUNDS) {
             val before = notes.syncState
             val unsent = notes.unsent()
-            val pushed = withContext(Dispatchers.Default) { encryptChanges(unsent, keys) }
+            val tooLong = mutableSetOf<Record>()
+            val pushed = withContext(Dispatchers.Default) { encryptChanges(unsent, keys, tooLong) }
             val request = JsonObject(
                 mapOf(
                     "epoch" to (before.epoch?.let(::JsonPrimitive) ?: JsonNull),
@@ -205,7 +218,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
             val accepted = field("accepted").jsonArray.map { it.jsonObject }
                 .map { sent.getValue(it.getValue("id").jsonPrimitive.content) to it.getValue("seq").jsonPrimitive.long }
             notes.applySync(received, accepted, field("cursor").jsonPrimitive.long)
-            if (!field("more").jsonPrimitive.boolean && notes.unsent().isEmpty()) {
+            if (!field("more").jsonPrimitive.boolean && notes.unsent().all { it.record in tooLong }) {
                 return unreadable
             }
         }

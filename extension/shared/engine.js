@@ -6,6 +6,8 @@ import { compareOrder, getField, isGone, mergeRecords, mergeText, newId, sameRec
 
 const MAX_PUSH = 100
 const MAX_PUSH_CHARS = 1_500_000
+// The server takes no bigger record. One like that waits here and must not hold up the others.
+const MAX_RECORD_CHARS = 1_500_000
 const MAX_ROUNDS = 200
 
 export const emptyState = () => ({ epoch: null, cursor: 0, entries: {} })
@@ -105,6 +107,12 @@ export class Engine {
     await this.updateAll([...items.map(item => item.id), id], { gone: true })
   }
 
+  // Rows that were added on one device while their note was deleted for good on another. Nothing shows them.
+  async deleteLostRows() {
+    const isLost = item => isGone(this.get(getField(item, 'note')) ?? { f: {} })
+    await this.updateAll(this.records('item').filter(isLost).map(item => item.id), { gone: true })
+  }
+
   // Both devices may have imported the same backup before they were connected. Of notes that are exactly the same, the
   // ones in noteIds go when there is another one.
   async deleteDoubles(noteIds) {
@@ -130,15 +138,19 @@ export class Engine {
   }
 
   async #syncAll() {
-    const result = { received: 0, sent: 0, conflicts: 0, unreadable: 0 }
+    const result = { received: 0, sent: 0, conflicts: 0, unreadable: 0, tooLong: 0 }
     for (let round = 0; round < MAX_ROUNDS; round++) {
-      const pushed = await this.#encryptChanges()
+      const { pushed, tooLong } = await this.#encryptChanges()
       const answer = await this.send({
         epoch: this.state.epoch,
         since: this.state.cursor,
         push: pushed.map(({ id, base, data }) => ({ id, base, data }))
       })
 
+      // For example the login page of a hotel
+      if (typeof answer?.epoch !== 'string' || !Number.isSafeInteger(answer.cursor) || !Array.isArray(answer.changed) || !Array.isArray(answer.accepted)) {
+        throw new Error('Not an answer of the server')
+      }
       if (answer.epoch !== this.state.epoch) {
         this.startOver(answer.epoch)
         await this.save(null)
@@ -177,7 +189,8 @@ export class Engine {
       result.sent += answer.accepted.length
       await this.save([...changed])
 
-      if (!answer.more && !Object.values(this.state.entries).some(entry => entry.dirty)) {
+      if (!answer.more && !Object.entries(this.state.entries).some(([id, entry]) => entry.dirty && tooLong.get(id) !== entry.record)) {
+        result.tooLong = tooLong.size
         return result
       }
     }
@@ -186,6 +199,7 @@ export class Engine {
 
   async #encryptChanges() {
     const pushed = []
+    const tooLong = new Map()
     let chars = 0
     for (const [id, entry] of Object.entries(this.state.entries)) {
       if (!entry.dirty) {
@@ -193,6 +207,10 @@ export class Engine {
       }
       const { record, seq } = entry
       const data = await encryptRecord(this.encryptKey, record)
+      if (data.length > MAX_RECORD_CHARS) {
+        tooLong.set(id, record)
+        continue
+      }
       if (pushed.length > 0 && chars + data.length > MAX_PUSH_CHARS) {
         break
       }
@@ -202,7 +220,7 @@ export class Engine {
         break
       }
     }
-    return pushed
+    return { pushed, tooLong }
   }
 
   // For another server, or one with a new, empty database: everything here counts as unsent. The base of the texts stays:

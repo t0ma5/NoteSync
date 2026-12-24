@@ -16,6 +16,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 
+// Characters, of up to 4 bytes each
+private const val PART = 400_000
+
 // One row per record, as JSON. Everything is read once at the start, so there is nothing to query.
 class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1), Storage {
     // One thread, so changes are written in the order they were made
@@ -28,13 +31,25 @@ class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
-    fun load(): List<Entry> = readableDatabase.rawQuery("SELECT data FROM entries", null).use { cursor ->
+    // In parts, because Android can't read a row of more than 2 MB at once
+    fun load(): List<Entry> = readableDatabase.rawQuery("SELECT id, length(data), substr(data, 1, $PART) FROM entries", null).use { cursor ->
         buildList {
             while (cursor.moveToNext()) {
-                add(decode(cursor.getString(0)))
+                val length = cursor.getInt(1)
+                val data = StringBuilder(cursor.getString(2))
+                for (start in PART + 1..length step PART) {
+                    data.append(readPart(cursor.getString(0), start))
+                }
+                add(decode(data.toString()))
             }
         }
     }
+
+    private fun readPart(id: String, start: Int): String =
+        readableDatabase.rawQuery("SELECT substr(data, $start, $PART) FROM entries WHERE id = ?", arrayOf(id)).use {
+            it.moveToFirst()
+            it.getString(0)
+        }
 
     private fun getMeta(name: String): String? =
         readableDatabase.rawQuery("SELECT value FROM meta WHERE name = ?", arrayOf(name)).use { if (it.moveToFirst()) it.getString(0) else null }

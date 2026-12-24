@@ -656,6 +656,7 @@ async function clearOldBin() {
       await engine.delete(note.id)
     }
   }
+  await engine.deleteLostRows()
 }
 
 engine = await openNotes(refresh)

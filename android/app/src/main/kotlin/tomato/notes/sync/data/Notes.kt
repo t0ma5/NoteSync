@@ -43,6 +43,8 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         stored.forEach { clock.observe(it.record) }
         val limit = System.currentTimeMillis() - BIN_DAYS * 24 * 60 * 60 * 1000
         delete(bin().filter { it.number("trashed") < limit }.map { it.id })
+        // Rows that were added on one device while their note was deleted for good on another. Nothing shows them.
+        update(records("item").filter { entries[it.text("note")]?.record?.isGone == true }.map { it.id }, "gone" to true)
     }
 
     // Reading

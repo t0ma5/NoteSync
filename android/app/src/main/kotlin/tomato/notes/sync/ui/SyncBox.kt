@@ -46,6 +46,7 @@ private fun describe(status: SyncStatus): String {
         Problem.OFFLINE -> R.string.sync_offline
         Problem.REFUSED -> R.string.sync_refused
         Problem.UNREADABLE -> R.string.sync_unreadable
+        Problem.TOO_LONG -> R.string.sync_too_long
         null -> return if (time == null) stringResource(R.string.syncing) else stringResource(R.string.synced_at, time)
     }
     return listOfNotNull(stringResource(problem), time?.let { stringResource(R.string.last_synced, it) }).joinToString(" ")

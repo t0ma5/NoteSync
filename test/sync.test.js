@@ -190,6 +190,45 @@ test('1,200 rows arrive complete, in few requests', async () => {
   assert.ok(server.requests - before <= 4, `${server.requests - before} requests`)
 })
 
+test('a note that is too long stays here and holds nothing up', async () => {
+  const { pc, phone } = await pair()
+  const long = await pc.create('note', { type: 'text', body: 'x'.repeat(1_200_000) })
+  await pc.create('note', { type: 'text', body: 'short' })
+  assert.equal((await pc.sync()).tooLong, 1)
+  await phone.sync()
+  assert.deepEqual(phone.records('note').map(n => getField(n, 'body')), ['short'])
+  await pc.update(long.id, { body: 'shorter' })
+  assert.equal((await pc.sync()).tooLong, 0)
+  await phone.sync()
+  assert.deepEqual(contents(phone), contents(pc))
+})
+
+test('an answer that is not from the server changes nothing', async () => {
+  const { pc, syncAll } = await pair()
+  await pc.create('note', { title: 'a' })
+  await syncAll()
+  const before = structuredClone(pc.state)
+  for (const answer of [null, {}, [], { epoch: null }, { epoch: 'x' }]) {
+    pc.send = async () => answer
+    await assert.rejects(pc.sync())
+  }
+  assert.deepEqual(pc.state, before)
+})
+
+test('rows added to a note that was deleted for good go too', async () => {
+  const { pc, phone, syncAll } = await pair()
+  const note = await pc.create('note', { type: 'checklist', title: 'a' })
+  await syncAll()
+  await pc.delete(note.id)
+  const row = await phone.create('item', { note: note.id, text: 'late' })
+  const other = await phone.create('item', { note: 'not here yet', text: 'kept' })
+  await syncAll()
+  await pc.deleteLostRows()
+  await syncAll()
+  assert.deepEqual(Object.keys(phone.get(row.id).f), ['gone'])
+  assert.equal(getField(phone.get(other.id), 'text'), 'kept')
+})
+
 test('a sync without changes is one request', async () => {
   const { server, pc, syncAll } = await pair()
   await pc.create('note', { title: 'a' })

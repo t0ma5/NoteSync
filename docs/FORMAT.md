@@ -32,7 +32,7 @@ Unknown fields and kinds are kept and sent on unchanged, so an older app can't d
 
 | kind | fields |
 |---|---|
-| `note` | `type` (`text`, `checklist`, `counter`), `title`, `body` (Markdown, text notes only), `tags` (list), `pinned`, `order`, `created`, `trashed` (time in ms, 0 = not in the bin), `locked`, `readOnly`, `conflictOf` (id of the note this is a second version of) |
+| `note` | `type` (`text`, `checklist`, `counter`), `title`, `body` (Markdown, text notes only), `tags` (list), `pinned`, `order`, `created`, `trashed` (time in ms, 0 = not in the bin), `readOnly`, `conflictOf` (id of the note this is a second version of) |
 | `item` | `note` (id of its note), `text`, `done`, `count`, `order`, `created` |
 | any | `gone` (`true` = deleted for good; every other field is dropped) |
 
@@ -73,6 +73,9 @@ The server sees: record ids, sizes, the time of changes, and how many there are.
 ```json
 {"epoch": "...", "cursor": 45, "more": false, "accepted": [{"id": "...", "seq": 45}], "rejected": [], "changed": [{"id": "...", "seq": 42, "data": "..."}]}
 ```
+
+A record has at most 1,500,000 characters of base64 (about 1 MB of text); a device keeps a longer one to itself and
+sends the others. A request has at most 200 records and 8 MB.
 
 `epoch` identifies the server's database. If it differs from the one the device knows, nothing was stored: the database is a new
 one, and the device sends everything again.

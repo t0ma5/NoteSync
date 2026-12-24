@@ -13,7 +13,7 @@ let redraw = null
 
 async function read() {
   [link, status] = [await getMeta('link'), await getMeta('status')]
-  onState(!link ? '' : { offline: 'Offline', refused: 'Not synced', unreadable: 'Not synced' }[status?.problem] ?? '')
+  onState(!link ? '' : { offline: 'Offline', refused: 'Not synced', unreadable: 'Not synced', tooLong: 'Not synced' }[status?.problem] ?? '')
   redraw?.()
 }
 
@@ -39,6 +39,7 @@ function describe() {
     case 'offline': return `The server can’t be reached. Changes wait here.${last}`
     case 'refused': return `The server refused this code.${last}`
     case 'unreadable': return 'Some notes on the server can’t be read with this code.'
+    case 'tooLong': return 'A note is too long to sync (about 1 MB is the most). Everything else is synced.'
     default: return time ? `Synced ${time}.` : 'Syncing…'
   }
 }
