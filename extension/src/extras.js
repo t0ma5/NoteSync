@@ -3,6 +3,7 @@ import { getField } from '../shared/records.js'
 import { makeBackup } from './backup.js'
 import { h, showBox, showMessage } from './dom.js'
 import { getMeta, setMeta } from './storage.js'
+import { backupKey } from './sync.js'
 
 const DAY = 86400_000
 const BACKUP_EVERY = 7 * DAY
@@ -87,15 +88,15 @@ export async function showVersions(engine, id, onRestored) {
 
 // Backup, once a week, into the folder for downloads
 
-const fileName = () => `notesync-${new Date().toLocaleDateString('sv')}.json`
+const fileName = () => `notesync-${new Date().toLocaleDateString('sv')}.notesync`
 
-export function saveBackup(engine) {
-  const url = backupUrl(engine)
+export async function saveBackup(engine) {
+  const url = await backupUrl(engine)
   h('a', { href: url, download: fileName() }).click()
 }
 
-function backupUrl(engine) {
-  const url = URL.createObjectURL(new Blob([makeBackup(engine)], { type: 'application/json' }))
+async function backupUrl(engine) {
+  const url = URL.createObjectURL(new Blob([await makeBackup(engine, await backupKey())], { type: 'application/octet-stream' }))
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
   return url
 }
@@ -122,7 +123,8 @@ export async function backupIfDue(engine) {
       }
     })
   })
-  const started = downloads.download({ url: backupUrl(engine), filename: `NoteSync/${fileName()}`, conflictAction: 'overwrite', saveAs: false })
+  const url = await backupUrl(engine)
+  const started = downloads.download({ url, filename: `NoteSync/${fileName()}`, conflictAction: 'overwrite', saveAs: false })
   try {
     await started
     if (await done) {

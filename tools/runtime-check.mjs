@@ -10,7 +10,7 @@ import { Clock, getField, newDeviceId } from '../extension/shared/records.js'
 import { contents } from '../test/helpers.js'
 import { startServer } from './local-server.mjs'
 
-const data = mkdtempSync(join(tmpdir(), 'tomato-sync-'))
+const data = mkdtempSync(join(tmpdir(), 'notesync-runtime-'))
 const keys = await deriveKeys(newVaultKey())
 let url
 let requests = 0
@@ -60,6 +60,15 @@ try {
   assert.equal((await post({ epoch: null, since: 0, push: [] }, '0'.repeat(64))).status, 401)
   assert.equal((await post({ epoch: null })).status, 400)
   console.log('wrong token and wrong request: refused')
+
+  const image = new Uint8Array(1_800_000).map((_, i) => i * 7)
+  const at = `${url.origin}/v1/${keys.vault}/image/${'a'.repeat(20)}`
+  const headers = { Authorization: `Bearer ${keys.token}` }
+  assert.equal((await fetch(at, { headers })).status, 404)
+  assert.equal((await fetch(at, { method: 'PUT', headers, body: image })).status, 200)
+  assert.deepEqual(new Uint8Array(await (await fetch(at, { headers })).arrayBuffer()), image)
+  assert.equal((await fetch(at, { headers: { Authorization: `Bearer ${'0'.repeat(64)}` } })).status, 401)
+  console.log('an image of 1.8 MB there and back: ok')
 
   await server.dispose()
   server = await start()

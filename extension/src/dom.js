@@ -171,7 +171,7 @@ export function makeSortable(container, { handle, onMove }) {
     dragged = event.target.closest?.('[data-id]')
     if (dragged) {
       event.dataTransfer.effectAllowed = 'move'
-      event.dataTransfer.setData('application/x-tomato', dragged.dataset.id)
+      event.dataTransfer.setData('application/x-notesync', dragged.dataset.id)
       dragged.classList.add('dragging')
     }
   })

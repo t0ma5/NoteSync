@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { handleRequest } from './handler.js'
-import { changePeople, createTables, isAllowed, readPeople, syncRecords } from './store.js'
+import { changePeople, createTables, isAllowed, readImage, readPeople, saveImage, syncRecords } from './store.js'
 
 // Not the id of a vault, those are 32 hex digits
 const LIST = 'people'
@@ -19,6 +19,17 @@ export class Vault extends DurableObject {
     })
   }
 
+  // data: null to read it. Resolves to { data }, or null when the token is wrong.
+  image(access, id, data) {
+    const { sql } = this.ctx.storage
+    return this.ctx.storage.transactionSync(() => {
+      if (!isAllowed(sql, access)) {
+        return null
+      }
+      return { data: data ? saveImage(sql, id, data) ?? data.byteLength : readImage(sql, id) }
+    })
+  }
+
   people() {
     return readPeople(this.ctx.storage.sql)
   }
@@ -33,6 +44,7 @@ let known = { time: 0, people: new Map() }
 
 const makeStore = ({ VAULT }) => ({
   sync: (vault, access, body) => VAULT.getByName(vault).sync(access, body),
+  image: (vault, access, id, data) => VAULT.getByName(vault).image(access, id, data),
   async find(vault) {
     const age = Date.now() - known.time
     if (age > KEEP_MS || (age > LOOK_AGAIN_MS && !known.people.has(vault))) {

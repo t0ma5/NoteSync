@@ -117,7 +117,7 @@ test('only the admin adds and removes people', async () => {
   await syncAll()
   // On all of the admin's devices, and never in a backup
   assert.equal(getField(phone.records('person')[0], 'name'), 'Anna')
-  assert.ok(!makeBackup(pc).includes('Anna'))
+  assert.ok(!(await makeBackup(pc)).includes('Anna'))
   const keys = await deriveKeys(phone.personKey(person.id))
   const anna = makeDevice({ keys, send: body => server.send(body, keys) })
   await anna.create('note', { title: 'hers' })
@@ -219,7 +219,7 @@ test('many shared notes stay one request, and the server can lose everything', a
 
 test('a backup holds shared notes, and they stay shared', async () => {
   const { server, pc, phone, id } = await group()
-  const backup = makeBackup(pc)
+  const backup = await makeBackup(pc)
   assert.equal(await importBackup(pc, backup), 0)
   const fresh = makeDevice(server)
   assert.equal(await importBackup(fresh, backup), 2)

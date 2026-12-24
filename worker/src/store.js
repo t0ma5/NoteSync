@@ -34,6 +34,22 @@ export function changePeople(sql, { add, remove }) {
   }
 }
 
+// Images. They are written once and never changed.
+
+function createImages(sql) {
+  sql.exec('CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, data BLOB NOT NULL)')
+}
+
+export function saveImage(sql, id, data) {
+  createImages(sql)
+  sql.exec('INSERT OR REPLACE INTO images (id, data) VALUES (?, ?)', id, data)
+}
+
+export function readImage(sql, id) {
+  createImages(sql)
+  return sql.exec('SELECT data FROM images WHERE id = ?', id).toArray()[0]?.data ?? null
+}
+
 // Runs without a pause, so two devices can never mix. The changes are read before the push is stored: they then hold
 // only what others wrote, and the numbers of the push follow directly after them.
 export function syncRecords(sql, { epoch, since, push }) {
@@ -63,7 +79,7 @@ export function syncRecords(sql, { epoch, since, push }) {
   const accepted = []
   const rejected = []
   let seq = vault.seq
-  for (const { id, base, data } of push) {
+  for (const { id, base, data, drop } of push) {
     const current = sql.exec('SELECT seq FROM records WHERE id = ?', id).toArray()[0]?.seq ?? 0
     if (current !== base) {
       rejected.push(id)
@@ -72,6 +88,10 @@ export function syncRecords(sql, { epoch, since, push }) {
     seq++
     sql.exec('INSERT INTO records (id, seq, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET seq = excluded.seq, data = excluded.data', id, seq, data)
     accepted.push({ id, seq })
+    if (drop) {
+      createImages(sql)
+      sql.exec('DELETE FROM images WHERE id = ?', id)
+    }
   }
   if (seq !== vault.seq) {
     sql.exec('UPDATE vault SET seq = ?', seq)

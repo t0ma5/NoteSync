@@ -213,6 +213,16 @@ header {
 .markdown blockquote { padding-inline-start: 14px; border-inline-start: 1px solid var(--muted); color: var(--muted); }
 .markdown hr { border: 0; border-top: 1px solid var(--line); }
 
+/* Images */
+
+.images { display: grid; gap: 10px; margin-bottom: 16px; }
+.image { display: block; min-height: 60px; border: 1px solid var(--line); color: var(--muted); }
+.image:hover { border-color: var(--muted); }
+.image img { display: block; width: auto; max-width: 100%; height: auto; max-height: 360px; margin: 0 auto; }
+#viewer { max-width: 100vw; max-height: 100vh; padding: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+#viewer::backdrop { background: rgb(0 0 0 / 80%); }
+#viewer img { display: block; max-width: 100%; max-height: calc(100vh - 100px); margin: 0 auto 12px; object-fit: contain; }
+
 /* Menu, question, message */
 
 .menu { position: fixed; inset: auto; margin: 0; min-width: 170px; padding: 6px 0; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 13px; }

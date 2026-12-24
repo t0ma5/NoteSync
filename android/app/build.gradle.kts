@@ -10,11 +10,11 @@ val signing = rootProject.file("keystore.properties").takeIf { it.exists() }?.le
 }
 
 android {
-    namespace = "tomato.notes.sync"
+    namespace = "notesync.app"
     compileSdk { version = release(37) }
 
     defaultConfig {
-        applicationId = "tomato.notes.sync"
+        applicationId = "notesync.app"
         minSdk = 26
         targetSdk = 37
         // Goes up with every build on GitHub, so each one installs over the one before

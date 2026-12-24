@@ -1,5 +1,5 @@
 // What a window shows about the sync: connect, status, the QR code for the phone
-import { makeCode, PAIRING, readCode, SHARING } from '../shared/crypto.js'
+import { deriveKeys, makeCode, PAIRING, readCode, SHARING } from '../shared/crypto.js'
 import { getField } from '../shared/records.js'
 import { ask, h, showBox, showMessage } from './dom.js'
 import { getMeta, tellBackground } from './storage.js'
@@ -183,6 +183,12 @@ export async function askToShare() {
   }
   const text = 'Whoever gets the code can read and change this note, but no other. Pin, tags and bin stay your own. They also need the app or the extension, with a pairing code of their own.'
   return await ask({ title: 'Share this note?', text, action: 'Share' }) !== null
+}
+
+// What backups are encrypted with, or null without a pairing code
+export const backupKey = async (code = link?.code) => {
+  const pairing = code && await readCode(PAIRING, code)
+  return pairing ? (await deriveKeys(pairing.vaultKey)).encryptKey : null
 }
 
 export async function showShareCode(engine, id) {

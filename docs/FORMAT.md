@@ -6,7 +6,7 @@ The extension and the Android app both follow this file. The code in `extension/
 ## Keys
 
 One random 32-byte vault key, made on the PC, copied to the phone as a pairing code (QR or paste).
-From it, with HKDF-SHA256 (salt `tomato-notes-sync/v1`):
+From it, with HKDF-SHA256 (salt `notesync/v1`):
 
 | info | bytes | use |
 |---|---|---|

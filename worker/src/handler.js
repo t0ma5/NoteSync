@@ -10,6 +10,8 @@ const MAX_RECORD_CHARS = 1_500_000
 const MAX_PUSH = 200
 const MAX_SHARES = 40
 const MAX_PEOPLE_CHANGE = 50
+// A row can't be longer than 2 MB
+const MAX_IMAGE_BYTES = 1_900_000
 
 const answer = (status, body) => new Response(body === undefined ? null : JSON.stringify(body), {
   status,
@@ -28,20 +30,20 @@ function sameText(a, b) {
   return difference === 0
 }
 
-async function readBody(request) {
-  if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) {
+async function readBody(request, max) {
+  if (Number(request.headers.get('Content-Length')) > max) {
     return null
   }
   const chunks = []
   let size = 0
   for await (const chunk of request.body ?? []) {
     size += chunk.length
-    if (size > MAX_BODY_BYTES) {
+    if (size > max) {
       return null
     }
     chunks.push(chunk)
   }
-  return new Blob(chunks).text()
+  return new Blob(chunks)
 }
 
 const isNumber = value => Number.isSafeInteger(value) && value >= 0
@@ -78,19 +80,49 @@ const isPeopleChange = change => change !== null && typeof change === 'object' &
   change.add.every(person => isVault(person?.vault) && typeof person.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(person.tokenHash)) &&
   change.remove.every(isVault)
 
+// PUT and GET of the file of one image, in the own vault or, with the header `Share: <vault>.<token>`, in that of a shared note
+async function handleImage(request, store, admins, vault, id) {
+  const header = request.headers.get('Share')
+  const share = header?.match(/^([0-9a-f]{32})\.([0-9a-f]{64})$/)
+  if (header !== null && !share) {
+    return answer(400)
+  }
+  if (share && admins.has(share[1])) {
+    return answer(403)
+  }
+  let data = null
+  if (request.method === 'PUT') {
+    const body = await readBody(request, MAX_IMAGE_BYTES)
+    if (!body || body.size === 0) {
+      return answer(body ? 400 : 413)
+    }
+    data = await body.arrayBuffer()
+  }
+  const result = share ? await store.image(share[1], await hashOf(share[2]), id, data) : await store.image(vault, OWN, id, data)
+  if (!result) {
+    return answer(403)
+  }
+  if (data) {
+    return answer(200, {})
+  }
+  return result.data
+    ? new Response(result.data, { headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
+    : answer(404)
+}
+
 // store: find(vault) resolves to the hash of a person's token or undefined, change({ add, remove }) changes who is known,
-// and sync(vault, access, body) syncs. access is OWN for a person's own vault, which is checked here already, and the
-// hash of the token for a shared one. It resolves to null when that is not the right one.
+// sync(vault, access, body) syncs, and image(vault, access, id, data) stores or, with null, reads an image. access is OWN for a person's own vault, which is checked here already, and the
+// hash of the token for a shared one. They resolve to null when that is not the right one.
 export async function handleRequest(request, env, store) {
   const admins = readAdmins(env)
   if (admins.size === 0) {
     return answer(503)
   }
-  const vault = new URL(request.url).pathname.match(/^\/v1\/([0-9a-f]{32})\/sync$/)?.[1]
+  const [, vault, image] = new URL(request.url).pathname.match(/^\/v1\/([0-9a-f]{32})\/(?:sync|image\/([0-9a-z]{20}))$/) ?? []
   if (!vault) {
     return answer(404)
   }
-  if (request.method !== 'POST') {
+  if (!(image ? ['GET', 'PUT'] : ['POST']).includes(request.method)) {
     return answer(405)
   }
   const token = request.headers.get('Authorization')?.match(/^Bearer ([0-9a-f]{64})$/)?.[1]
@@ -106,8 +138,11 @@ export async function handleRequest(request, env, store) {
     return answer(401)
   }
 
-  const text = await readBody(request)
-  if (text === null) {
+  if (image) {
+    return handleImage(request, store, admins, vault, image)
+  }
+  const text = await (await readBody(request, MAX_BODY_BYTES))?.text()
+  if (text === undefined) {
     return answer(413)
   }
   let body

@@ -57,12 +57,6 @@ devices only.
 
 Keep the pairing code somewhere safe: whoever has it can read the notes, and without it a new device can't join.
 
-## Names that stay
-
-It was called Tomato Notes Sync first. These keep that name, because changing them would cut devices off from their notes:
-the Worker `tomato-notes-sync` (its storage belongs to that name), the app id `tomato.notes.sync`, the word
-`tomato-notes-sync/v1` the keys are made with, the `format` in backups, and the extension's database.
-
 ## Runtime check
 
 `tools/runtime-check.mjs` syncs two devices through the Worker in Cloudflare's runtime on this PC, and

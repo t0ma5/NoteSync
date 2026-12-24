@@ -10,7 +10,7 @@ import { Engine } from '../extension/shared/engine.js'
 import { Clock, compareOrder, getField, newDeviceId, orderBetween } from '../extension/shared/records.js'
 import { startServer } from './local-server.mjs'
 
-const folder = mkdtempSync(join(tmpdir(), 'tomato-cross-'))
+const folder = mkdtempSync(join(tmpdir(), 'notesync-cross-'))
 const vaultKey = newVaultKey()
 const keys = await deriveKeys(vaultKey)
 const server = await startServer([keys], folder)

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { deriveKeys, makeCode, newVaultKey, PAIRING } from '../extension/shared/crypto.js'
 import { startServer } from './local-server.mjs'
 
-const folder = mkdtempSync(join(tmpdir(), 'tomato-check-'))
+const folder = mkdtempSync(join(tmpdir(), 'notesync-check-'))
 const pictures = process.argv[2]
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 setTimeout(() => {
@@ -54,7 +54,7 @@ async function openBrowser(name) {
 
   return {
     problems,
-    savedFiles: () => readdirSync(downloads, { recursive: true }).filter(file => file.endsWith('.json')),
+    savedFiles: () => readdirSync(downloads, { recursive: true }).filter(file => file.endsWith('.notesync')),
     async runInBackground(expression) {
       const { targetInfos } = await send('Target.getTargets')
       const { targetId } = targetInfos.find(({ type, url }) => type === 'service_worker' && url.includes(id))
@@ -248,12 +248,34 @@ try {
   await pageA.run("button('Done', $('#reminders')).click(); await wait(300); if ($('.reminder')) throw new Error('still there')")
   console.log('a reminder stays on top until it is done')
 
+  // A screenshot from the clipboard, into the open note and, without one, into a new note
+  const paste = `
+    const canvas = new OffscreenCanvas(3000, 1500); const paint = canvas.getContext('2d')
+    paint.fillStyle = '#3a6'; paint.fillRect(0, 0, 3000, 1500); paint.fillStyle = '#fff'; paint.font = '300px sans-serif'; paint.fillText('Screenshot', 300, 900)
+    const data = new DataTransfer(); data.items.add(new File([await canvas.convertToBlob()], 'image.png', { type: 'image/png' }))
+    document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    await until(() => $('#editor .image img')?.naturalWidth);`
+  assert.equal(await pageA.run(`button('Shopping').click(); await wait(100); ${paste} return $('#editor .image img').naturalWidth`), 2000)
+  await pageA.picture('image')
+  await pageA.run("$('.image').click(); await wait(200)")
+  await pageA.picture('image-open')
+  await pageA.run("button('Close', $('#viewer')).click(); button('Back').click(); await wait(200)")
+  await pageA.run(`${paste} button('Back').click(); await wait(200)`)
+  assert.equal(await pageA.run("return titles().filter(title => title === 'Image').length"), 1)
+  await pageA.run(sync)
+  // B is the same person on another computer
+  await pageB.run("button('Menu').click(); await wait(100); button('Sync').click(); await wait(200); button('Disconnect').click(); await wait(200); button('Disconnect').click(); await wait(500)")
+  await pageB.run(connect)
+  await pageB.run(sync + "button('Image').click(); await until(() => $('#editor .image img')?.naturalWidth); button('Back').click()")
+  console.log('a pasted screenshot arrives on the other computer')
+
   // The weekly backup ran when the window was opened with notes in it, not again after that
   const again = await a.open()
   await wait(1500)
   assert.equal(a.savedFiles().length, 1)
-  const copy = JSON.parse(readFileSync(join(folder, 'a-downloads', a.savedFiles()[0]), 'utf8'))
-  assert.ok(copy.records.length > 3 && !copy.records.some(record => record.kind === 'person'))
+  const copy = readFileSync(join(folder, 'a-downloads', a.savedFiles()[0]), 'utf8')
+  assert.equal(copy.split('\n')[0], '{"format":"notesync","version":1,"encrypted":true}')
+  assert.ok(!copy.includes('Milk'))
   const third = await a.open()
   await wait(1000)
   assert.equal(a.savedFiles().length, 1)

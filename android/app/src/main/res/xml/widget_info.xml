@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:configure="tomato.notes.sync.widget.WidgetActivity"
+    android:configure="notesync.app.widget.WidgetActivity"
     android:description="@string/widget_description"
     android:initialLayout="@layout/widget"
     android:minWidth="110dp"

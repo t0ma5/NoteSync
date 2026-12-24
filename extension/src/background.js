@@ -1,10 +1,12 @@
 // The only part that talks to the server. The windows send it messages; it starts, syncs, and stops again by itself.
 import { deriveKeys, PAIRING, readCode } from '../shared/crypto.js'
+import { syncWithImages } from '../shared/images.js'
 import { clipToNote } from './clip.js'
 import { getMeta, openNotes, setMeta } from './storage.js'
 
 const WAIT_AFTER_CHANGE = 2000
 const TIMEOUT = 30_000
+const WAIT_FOR_IMAGES = 10_000
 
 class Refused extends Error {}
 
@@ -16,14 +18,19 @@ async function open(link) {
   const { server, vaultKey } = await readCode(PAIRING, link.code)
   const { encryptKey, token, vault } = await deriveKeys(vaultKey)
   engine.encryptKey = encryptKey
+  const request = (path, method, body, headers = {}) => fetch(`${server}/v1/${vault}/${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...headers },
+    body,
+    credentials: 'omit',
+    signal: AbortSignal.timeout(TIMEOUT)
+  })
+  engine.requestImage = async (method, id, share, bytes) => {
+    const response = await request(`image/${id}`, method, bytes, share ? { Share: `${share.vault}.${share.token}` } : {})
+    return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) }
+  }
   engine.send = async body => {
-    const response = await fetch(`${server}/v1/${vault}/sync`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      body: JSON.stringify(body),
-      credentials: 'omit',
-      signal: AbortSignal.timeout(TIMEOUT)
-    })
+    const response = await request('sync', 'POST', JSON.stringify(body))
     if ([401, 403, 404].includes(response.status)) {
       throw new Refused()
     }
@@ -44,13 +51,19 @@ async function syncOnce() {
   const { channel } = await notes
   try {
     const engine = await open(link)
-    let result = await engine.sync()
+    const syncAll = () => syncWithImages(engine, engine.images, engine.requestImage)
+    let result = await syncAll()
     const { unreadable } = result
     if (link.joined) {
       await engine.deleteDoubles(link.joined)
-      result = await engine.sync()
+      result = await syncAll()
       await setMeta('link', { code: link.code })
     }
+    if (result.imagesLeft) {
+      setTimeout(sync, WAIT_FOR_IMAGES)
+    }
+    // The windows may show an image that has just arrived
+    engine.channel.postMessage('changed')
     const problem = unreadable > 0 ? 'unreadable' : result.tooLong > 0 ? 'tooLong' : result.refused > 0 ? 'shareRefused' : null
     await setMeta('status', { time: Date.now(), problem, admin: result.admin })
   } catch (error) {

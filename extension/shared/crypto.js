@@ -1,7 +1,7 @@
 // Keys, encryption and the pairing code. See docs/FORMAT.md. Uses only WebCrypto, so it runs in Chrome, Workers and Node.
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
-const SALT = encoder.encode('tomato-notes-sync/v1')
+const SALT = encoder.encode('notesync/v1')
 const IV_BYTES = 12
 
 export function toBase64(bytes) {
@@ -45,22 +45,27 @@ export async function deriveKeys(vaultKey) {
   }
 }
 
+// Bytes with a name: iv | encrypted | tag. They only open under the same name.
 // iv is only passed by the test vectors. Never reuse one with the same key.
-export async function encryptRecord(encryptKey, record, iv = crypto.getRandomValues(new Uint8Array(IV_BYTES))) {
-  const plain = encoder.encode(JSON.stringify(record))
-  const params = { name: 'AES-GCM', iv, additionalData: encoder.encode(`v1|${record.id}`) }
-  const encrypted = new Uint8Array(await crypto.subtle.encrypt(params, encryptKey, plain))
+export async function encryptBytes(encryptKey, name, bytes, iv = crypto.getRandomValues(new Uint8Array(IV_BYTES))) {
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(name) }, encryptKey, bytes))
   const all = new Uint8Array(iv.length + encrypted.length)
   all.set(iv)
   all.set(encrypted, iv.length)
-  return toBase64(all)
+  return all
 }
 
-// Throws when the key is wrong, the data was changed, or it belongs to another id
+// Throws when the key is wrong, the data was changed, or it has another name
+export async function decryptBytes(encryptKey, name, all) {
+  const params = { name: 'AES-GCM', iv: all.subarray(0, IV_BYTES), additionalData: encoder.encode(name) }
+  return new Uint8Array(await crypto.subtle.decrypt(params, encryptKey, all.subarray(IV_BYTES)))
+}
+
+export const encryptRecord = async (encryptKey, record, iv) =>
+  toBase64(await encryptBytes(encryptKey, `v1|${record.id}`, encoder.encode(JSON.stringify(record)), iv))
+
 export async function decryptRecord(encryptKey, id, data) {
-  const all = fromBase64(data)
-  const params = { name: 'AES-GCM', iv: all.subarray(0, IV_BYTES), additionalData: encoder.encode(`v1|${id}`) }
-  const record = JSON.parse(decoder.decode(await crypto.subtle.decrypt(params, encryptKey, all.subarray(IV_BYTES))))
+  const record = JSON.parse(decoder.decode(await decryptBytes(encryptKey, `v1|${id}`, fromBase64(data))))
   if (record?.id !== id || typeof record.kind !== 'string' || typeof record.f !== 'object' || record.f === null) {
     throw new Error('Not a record')
   }

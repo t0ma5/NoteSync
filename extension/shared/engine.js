@@ -58,6 +58,8 @@ export class Engine {
     this.send = send
     this.save = save
     this.running = null
+    // The spaces that turned out to be new on the server, see images.js
+    this.restarted = new Set()
   }
 
   // What an entry looks like to its user, or null when it belongs to a shared note they have left
@@ -66,10 +68,10 @@ export class Engine {
       return record
     }
     const share = this.state.entries[space]
-    if (!this.#isActive(share) || !['note', 'item'].includes(record.kind)) {
+    if (!this.#isActive(share) || !['note', 'item', 'image'].includes(record.kind)) {
       return null
     }
-    if (record.kind === 'item' || isGone(record)) {
+    if (record.kind !== 'note' || isGone(record)) {
       return record
     }
     const f = Object.fromEntries(Object.entries(record.f).filter(([name]) => !isOwnField(name)))
@@ -100,9 +102,28 @@ export class Engine {
     return Boolean(this.state.entries[id]?.space)
   }
 
-  async create(kind, values) {
-    const record = withFields({ id: newId(), kind, f: {} }, values, this.clock)
-    this.#add(record, kind === 'item' ? this.state.entries[values.note]?.space : undefined)
+  // What lies in a note: rows and images
+  #contentOf(noteId) {
+    return ['item', 'image'].flatMap(kind => this.records(kind)).filter(record => getField(record, 'note') === noteId)
+  }
+
+  imagesOf(noteId) {
+    return this.records('image').filter(image => getField(image, 'note') === noteId).sort(compareOrder)
+  }
+
+  // Where a record lies on the server: its key, and `share` for one of a shared note
+  async vaultOf(id) {
+    const { space } = this.state.entries[id]
+    if (!space) {
+      return { encryptKey: this.encryptKey }
+    }
+    const { encryptKey, vault, token } = await deriveKeys(fromBase64Url(getField(this.state.entries[space].record, 'key')))
+    return { encryptKey, share: { vault, token } }
+  }
+
+  async create(kind, values, id = newId()) {
+    const record = withFields({ id, kind, f: {} }, values, this.clock)
+    this.#add(record, values.note ? this.state.entries[values.note]?.space : undefined)
     await this.save([record.id])
     return record
   }
@@ -201,8 +222,7 @@ export class Engine {
       await this.update(space, { key: '' })
       return
     }
-    const items = this.records('item').filter(item => getField(item, 'note') === id)
-    await this.updateAll([...items.map(item => item.id), id], { gone: true })
+    await this.updateAll([...this.#contentOf(id).map(record => record.id), id], { gone: true })
   }
 
   // Sharing. Whoever has the key of a shared note can read and change it.
@@ -211,18 +231,19 @@ export class Engine {
     return fromBase64Url(getField(this.state.entries[this.state.entries[id].space].record, 'key'))
   }
 
-  // Moves a note and its rows into a new space. They get new ids there. Returns the new id of the note.
-  async shareNote(id) {
+  // Moves a note, its rows and images into a new space. They get new ids there. Returns the new id of the note.
+  // newIds: old -> new, for images, whose files have to be copied first.
+  async shareNote(id, newIds = new Map()) {
     const key = newVaultKey()
     const share = await shareIdOf(key)
     // No await from here to the save: an edit can't slip in between
-    const rows = this.records('item').filter(item => getField(item, 'note') === id)
+    const rows = this.#contentOf(id)
     const { conflictOf, ...values } = valuesOf(this.get(id))
     // was: for what points to the note, such as a widget
     const [own, shared] = [{ ...split(values)[0], was: id }, split(values)[1]]
     const make = (kind, recordId, fields) => withFields({ id: recordId, kind, f: {} }, fields, this.clock)
     const note = make('note', newId(), shared)
-    const copies = rows.map(row => make('item', newId(), { ...valuesOf(row), note: note.id }))
+    const copies = rows.map(row => make(row.kind, newIds.get(row.id) ?? newId(), { ...valuesOf(row), note: note.id }))
     this.#add(make('share', share, { ...own, key: toBase64Url(key) }))
     for (const record of [note, ...copies]) {
       this.#add(record, share)
@@ -299,7 +320,7 @@ export class Engine {
   // Rows that were added on one device while their note was deleted for good on another. Nothing shows them.
   async deleteLostRows() {
     const isLost = item => isGone(this.get(getField(item, 'note')) ?? { f: {} })
-    await this.updateAll(this.records('item').filter(isLost).map(item => item.id), { gone: true })
+    await this.updateAll(['item', 'image'].flatMap(kind => this.records(kind)).filter(isLost).map(record => record.id), { gone: true })
   }
 
   // Both devices may have imported the same backup before they were connected. Of notes that are exactly the same, the
@@ -308,7 +329,8 @@ export class Engine {
     const rows = Map.groupBy(this.records('item').sort(compareOrder), item => getField(item, 'note'))
     const looks = note => JSON.stringify([
       ...['type', 'title', 'body'].map(name => getField(note, name) ?? ''),
-      ...(rows.get(note.id) ?? []).map(row => ['text', 'done', 'count'].map(name => getField(row, name) ?? null))
+      ...(rows.get(note.id) ?? []).map(row => ['text', 'done', 'count'].map(name => getField(row, name) ?? null)),
+      this.imagesOf(note.id).map(image => image.id)
     ])
     const notes = this.records('note').filter(note => !getField(note, 'trashed') && !this.isShared(note.id))
     const mine = new Set(noteIds)
@@ -349,7 +371,7 @@ export class Engine {
 
       const [own, ...shares] = parts.map(({ space, vault, token, pushed }) => {
         const { epoch, cursor } = this.#stateOf(space)
-        return { ...(space ? { vault, token } : {}), epoch, since: cursor, push: pushed.map(({ id, base, data }) => ({ id, base, data })) }
+        return { ...(space ? { vault, token } : {}), epoch, since: cursor, push: pushed.map(({ id, base, data, drop }) => ({ id, base, data, ...(drop ? { drop } : {}) })) }
       })
       const { shares: shared = [], ...mine } = await this.send(shares.length > 0 ? { ...own, shares } : own) ?? {}
       const answers = [mine, ...shared]
@@ -458,7 +480,8 @@ export class Engine {
         if (count > 0 && chars + data.length > MAX_PUSH_CHARS) {
           return void parts.forEach(other => { other.pushed ??= [] })
         }
-        part.pushed.push({ id, base: seq, data, record })
+        // drop: the server can delete the file of this image
+        part.pushed.push({ id, base: seq, data, record, drop: record.kind === 'image' && isGone(record) })
         chars += data.length
         count++
       }
@@ -469,6 +492,7 @@ export class Engine {
   // it still tells which ones were not changed here.
   startOver(epoch, space = '') {
     Object.assign(this.#stateOf(space), { epoch, cursor: 0 })
+    this.restarted.add(space)
     for (const entry of Object.values(this.state.entries)) {
       if ((entry.space ?? '') === space) {
         entry.seq = 0

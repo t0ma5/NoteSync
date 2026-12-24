@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import nodeCrypto from 'node:crypto'
 import { test } from 'node:test'
-import { importBackup, makeBackup, needsPassword, openTomatoBackup } from '../extension/src/backup.js'
+import { importBackup, LOCKED, makeBackup, needsPassword, openTomatoBackup } from '../extension/src/backup.js'
 import { parseMarkdown } from '../extension/src/markdown.js'
 import { clipToNote } from '../extension/src/clip.js'
 import { mergeCopies } from '../extension/shared/engine.js'
@@ -36,6 +36,31 @@ test('a Tomato Notes backup is imported once', async () => {
   assert.equal(await importBackup(device, TOMATO), 0)
 })
 
+test('a backup is encrypted with the pairing code, and brings images back', async () => {
+  const server = await makeServer()
+  const device = makeDevice(server)
+  const { id } = await device.addNote('text', { title: 'Secret' })
+  await device.create('image', { note: id, type: 'image/png' }, 'a'.repeat(20))
+  await device.images.save('a'.repeat(20), Uint8Array.of(1, 2, 3))
+  const { encryptKey } = server.keys
+  const backup = await makeBackup(device, encryptKey)
+  assert.ok(!backup.includes('Secret') && !backup.includes(Buffer.from('Secret').toString('base64').slice(0, 7)))
+
+  const other = makeDevice(await makeServer())
+  assert.equal(await importBackup(other, backup), LOCKED)
+  assert.equal(await importBackup(other, backup, other.encryptKey), LOCKED)
+  assert.equal(other.records('note').length, 0)
+  assert.equal(await importBackup(other, backup, encryptKey), 1)
+  assert.deepEqual(contents(other), contents(device))
+  assert.deepEqual([...await other.images.read('a'.repeat(20))], [1, 2, 3])
+  assert.deepEqual(await other.images.unsent(), ['a'.repeat(20)])
+  assert.equal(await importBackup(other, backup, encryptKey), 0)
+  // Cut off in the middle of the image: the notes are still there
+  const third = makeDevice(server)
+  assert.equal(await importBackup(third, backup.slice(0, -10), encryptKey), 1)
+  assert.equal(await third.images.read('a'.repeat(20)), undefined)
+})
+
 test('an encrypted Tomato Notes backup opens with its password', async () => {
   // Written the way NotesEncryptionHelper.kt does it
   const [salt, iv] = [nodeCrypto.randomBytes(16), nodeCrypto.randomBytes(12)]
@@ -50,12 +75,12 @@ test('a backup of this app comes back complete', async () => {
   const server = await makeServer()
   const device = makeDevice(server)
   await importBackup(device, TOMATO)
-  const backup = makeBackup(device)
+  const backup = await makeBackup(device)
   const other = makeDevice(server)
   assert.equal(await importBackup(other, backup), 4)
   assert.deepEqual(contents(other), contents(device))
   assert.equal(await importBackup(other, backup), 0)
-  for (const wrong of ['', 'hello', '{}', '[1]', '{"format":"tomato-notes-sync","records":[{"id":"x"}]}']) {
+  for (const wrong of ['', 'hello', '{}', '[1]', '{"format":"notesync"}', '{"format":"notesync","encrypted":false}\nW10x']) {
     assert.equal(await importBackup(other, wrong), null, wrong)
   }
 })

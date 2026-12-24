@@ -4,13 +4,13 @@ import { deriveKeys, newVaultKey, sha256, toHex } from '../extension/shared/cryp
 import { Engine, emptyState } from '../extension/shared/engine.js'
 import { Clock, getField, newDeviceId } from '../extension/shared/records.js'
 import { handleRequest } from '../worker/src/handler.js'
-import { changePeople, createTables, isAllowed, readPeople, syncRecords } from '../worker/src/store.js'
+import { changePeople, createTables, isAllowed, readImage, readPeople, saveImage, syncRecords } from '../worker/src/store.js'
 
 export function memorySql() {
   const db = new DatabaseSync(':memory:')
   return {
     exec(query, ...values) {
-      const rows = db.prepare(query).all(...values)
+      const rows = db.prepare(query).all(...values.map(value => value instanceof ArrayBuffer ? new Uint8Array(value) : value))
       return { toArray: () => rows }
     }
   }
@@ -52,9 +52,19 @@ export async function makeServer(vaultKey = newVaultKey()) {
           const sql = this.database(vault)
           return isAllowed(sql, access) ? syncRecords(sql, body) : null
         },
+        image: async (vault, access, id, data) => {
+          const sql = this.database(vault)
+          return isAllowed(sql, access) ? { data: data ? saveImage(sql, id, data) : readImage(sql, id) } : null
+        },
         find: async vault => new Map(readPeople(list)).get(vault),
         change: async change => changePeople(list, change)
       })
+    },
+    // request() for syncWithImages
+    image: (who = keys) => async (method, id, share, bytes) => {
+      const headers = { Authorization: `Bearer ${who.token}`, ...(share ? { Share: `${share.vault}.${share.token}` } : {}) }
+      const response = await server.fetch(`/v1/${who.vault}/image/${id}`, { method, headers, body: bytes })
+      return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) }
     },
     async send(body, who = keys) {
       if (!this.online) {
@@ -81,12 +91,29 @@ export async function makeServer(vaultKey = newVaultKey()) {
 }
 
 export function makeDevice(server, { time } = {}) {
-  return new Engine({
+  const engine = new Engine({
     state: emptyState(),
     clock: new Clock(newDeviceId(), '', time),
     encryptKey: server.keys.encryptKey,
     send: body => server.send(body)
   })
+  engine.images = makeFiles()
+  return engine
+}
+
+// Files of images, like in storage.js
+export function makeFiles() {
+  const [stored, unsent] = [new Map(), new Set()]
+  return {
+    stored,
+    ids: async () => [...stored.keys()],
+    unsent: async () => [...unsent],
+    read: async id => stored.get(id),
+    save: async (id, bytes, sent = false) => { stored.set(id, bytes); sent || unsent.add(id) },
+    markSent: async id => { unsent.delete(id) },
+    markUnsent: async id => { unsent.add(id) },
+    remove: async id => { stored.delete(id); unsent.delete(id) }
+  }
 }
 
 // What the user would see, without stamps

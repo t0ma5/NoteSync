@@ -1,10 +1,12 @@
-import { compareOrder, getField, orderBetween } from '../shared/records.js'
-import { importBackup, needsPassword, openTomatoBackup } from './backup.js'
+import { cleanImages } from '../shared/images.js'
+import { compareOrder, getField, newId, orderBetween } from '../shared/records.js'
+import { importBackup, LOCKED, needsPassword, openTomatoBackup } from './backup.js'
 import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
 import { askReminder, backupIfDue, isBackupOn, isDue, remindTime, saveBackup, setBackupOn, showTime, showVersions } from './extras.js'
 import { renderMarkdown } from './markdown.js'
-import { openNotes } from './storage.js'
-import { addShared, askToShare, isAdmin, showPeople, showShareCode, showSync, startSync } from './sync.js'
+import { addImages, forgetImages, isImage, showImages } from './pictures.js'
+import { openNotes, tellBackground } from './storage.js'
+import { addShared, askToShare, backupKey, isAdmin, showPeople, showShareCode, showSync, startSync } from './sync.js'
 
 const PINNED_ROWS = 12
 const BIN_DAYS = 30
@@ -175,13 +177,15 @@ function noteInfo(note) {
   const count = openRows(note).length
   const progress = typeOf(note) === 'checklist' && rows.length > 0 && (count === 0 ? 'Done' : `${count} open`)
   const reminder = remindTime(note) > Date.now() && showTime(remindTime(note))
-  return [shared, reminder, progress].filter(Boolean).join(' \u00b7 ')
+  const pictures = engine.imagesOf(note.id).length
+  const images = pictures > 0 && `${pictures} ${pictures === 1 ? 'image' : 'images'}`
+  return [shared, reminder, images, progress].filter(Boolean).join(' \u00b7 ')
 }
 
 // Without a title the first words of the note stand in
 function nameOf(note) {
   const words = titleOf(note) || (getField(note, 'body') ?? '').trim().split('\n')[0].replace(/^[#>\-*\s]+/, '').slice(0, 80) ||
-    getField(rowsOf(note.id)[0] ?? { f: {} }, 'text')
+    getField(rowsOf(note.id)[0] ?? { f: {} }, 'text') || (engine.imagesOf(note.id).length > 0 && 'Image')
   return words || h('span', { className: 'untitled' }, 'Untitled')
 }
 
@@ -247,7 +251,7 @@ function renderList() {
   const notes = visibleNotes()
   const focused = document.activeElement?.dataset?.key
   const wanted = notes.map(note => {
-    const looks = JSON.stringify([showBin, isDue(note), note.f, rowsOf(note.id).map(row => [row.id, row.f])])
+    const looks = JSON.stringify([showBin, isDue(note), engine.imagesOf(note.id).length, note.f, rowsOf(note.id).map(row => [row.id, row.f])])
     const shown = shownEntries.get(note.id)
     if (shown?.looks === looks) {
       return shown.entry
@@ -336,7 +340,8 @@ function openEditor(id, isNew = false) {
     onchange: event => change(id, { tags: [...new Set(event.target.value.split(',').map(tag => tag.trim().replace(/^#/, '')).filter(Boolean))] })
   })
 
-  const content = h('div', { className: 'content' }, open.title, open.notice)
+  open.images = h('div', { className: 'images' })
+  const content = h('div', { className: 'content' }, open.title, open.notice, open.images)
   if (type === 'text') {
     open.body = field('textarea', 'body', { className: 'body', placeholder: 'Write', 'aria-label': 'Text' })
     open.preview = h('div', { className: 'markdown' })
@@ -432,6 +437,7 @@ function renderEditor() {
     readOnly && 'Read only. You can change that in the menu.'
   ].filter(Boolean).join(' ')
   open.notice.hidden = !open.notice.textContent
+  showImages(engine, open.id, open.images, readOnly)
 
   if (open.type === 'text') {
     const text = getField(note, 'body') ?? ''
@@ -527,8 +533,20 @@ async function share(id) {
       showMessage('There is nothing to share yet')
       return
     }
-    // It gets a new id
-    shared = await engine.shareNote(id)
+    // It gets a new id, and so do its images
+    const files = new Map()
+    for (const image of engine.imagesOf(id)) {
+      files.set(image.id, await engine.images.read(image.id))
+    }
+    if ([...files.values()].includes(undefined)) {
+      showMessage('Some images are still loading. Try again in a moment.')
+      return
+    }
+    const newIds = new Map([...files.keys()].map(old => [old, newId()]))
+    for (const [old, bytes] of files) {
+      await engine.images.save(newIds.get(old), bytes)
+    }
+    shared = await engine.shareNote(id, newIds)
     refreshNow()
     openEditor(shared)
   }
@@ -546,6 +564,7 @@ function noteMenu(id) {
     }],
     ['Share', () => share(id)],
     ['Remind me', () => askReminder(engine, id, time => change(id, { remind: time })), remindTime(note) > 0 || undefined],
+    !readOnly && ['Add image', () => chooseImage(id)],
     !readOnly && ['Older versions', () => showVersions(engine, id, refresh)],
     ['Read only', () => change(id, { readOnly: !readOnly }), readOnly],
     done.length > 0 && !readOnly && null,
@@ -581,6 +600,7 @@ async function finishEditor() {
   }
   const { id, add } = open
   open = null
+  forgetImages()
   // A row that was typed but not confirmed with Enter
   if (add?.value.trim()) {
     keepDraft(id, '')
@@ -588,11 +608,57 @@ async function finishEditor() {
   }
   const note = engine.get(id)
   // A new note that stayed empty is not worth keeping
-  if (note && !getField(note, 'gone') && !engine.isShared(id) && !titleOf(note) && !getField(note, 'body') && rowsOf(id).length === 0) {
+  if (note && !getField(note, 'gone') && !engine.isShared(id) && !titleOf(note) && !getField(note, 'body') && rowsOf(id).length === 0 && engine.imagesOf(id).length === 0) {
     await engine.delete(id)
   }
   refresh()
 }
+
+// Images. They can be pasted or dropped anywhere, chosen in the menu, and without an open note they make a new one.
+
+function chooseImage(id) {
+  // The toolbar window closes when a file dialog opens
+  if (isPopup) {
+    openTab(`?image=${id}`)
+    return
+  }
+  $('image-file').value = ''
+  $('image-file').click()
+}
+
+async function takeImages(files) {
+  if ($('question').open || $('viewer').open) {
+    return
+  }
+  let id = open?.id
+  if (id && getField(engine.get(id), 'readOnly')) {
+    showMessage('This note is read only')
+    return
+  }
+  id ??= (await engine.addNote('text', { tags: filter ? [filter] : [] })).id
+  await addImages(engine, id, files)
+  if (open?.id !== id) {
+    leaveBin()
+    refreshNow()
+    openEditor(id)
+  }
+}
+
+document.addEventListener('paste', event => {
+  const files = [...event.clipboardData.files].filter(isImage)
+  // A copied table or text can come with a picture of itself
+  if (files.length > 0 && !event.clipboardData.getData('text/plain').trim()) {
+    event.preventDefault()
+    takeImages(files)
+  }
+})
+document.addEventListener('dragover', event => event.dataTransfer.types.includes('Files') && event.preventDefault())
+document.addEventListener('drop', event => {
+  if (event.dataTransfer.types.includes('Files')) {
+    event.preventDefault()
+    takeImages([...event.dataTransfer.files].filter(isImage))
+  }
+})
 
 // Backup
 
@@ -619,7 +685,15 @@ async function readBackup(file) {
       return
     }
   }
-  const count = await importBackup(engine, text)
+  let count = await importBackup(engine, text, await backupKey())
+  while (count === LOCKED) {
+    const code = await ask({ title: 'Pairing code', text: 'This backup is encrypted with another pairing code than the one here. Paste that code.', action: 'Import', input: 'text' })
+    if (code === null) {
+      return
+    }
+    count = await importBackup(engine, text, await backupKey(code))
+  }
+  tellBackground('changed')
   refresh()
   showMessage(count === null ? 'This file is not a backup' : count === 0 ? 'Nothing new in this backup' : `${count} ${count === 1 ? 'note' : 'notes'} imported`)
 }
@@ -653,7 +727,10 @@ async function mainMenu() {
     }],
     isAdmin() && ['People', () => showPeople(engine)],
     ['Import backup', chooseBackup],
-    ['Save backup', () => saveBackup(engine)],
+    ['Save backup', async () => {
+      await saveBackup(engine)
+      showMessage(linked() ? 'Saved, encrypted with your pairing code' : 'Saved without encryption: that needs the pairing code of sync')
+    }],
     ['Weekly backup', async () => {
       await setBackupOn(!backupOn)
       showMessage(backupOn ? 'Weekly backup is off' : 'Saved once a week in your downloads, in “NoteSync”')
@@ -697,6 +774,7 @@ async function clearOldBin() {
     }
   }
   await engine.deleteLostRows()
+  await cleanImages(engine, engine.images)
 }
 
 engine = await openNotes(refresh)
@@ -711,6 +789,7 @@ $('new').addEventListener('click', () => openMenu($('new'), [
   ['Counter', () => createNote('counter')]
 ]))
 $('file').addEventListener('change', () => $('file').files[0] && readBackup($('file').files[0]))
+$('image-file').addEventListener('change', () => takeImages([...$('image-file').files]))
 search.addEventListener('input', refresh)
 makeSortable(list, {
   onMove: (id, target, after) => showBin ? null : moveTo(sortedNotes(), id, target, after)
@@ -733,4 +812,11 @@ if (location.search === '?sync') {
   // Browsers only open a file dialog after a click
   history.replaceState(null, '', 'app.html')
   ask({ title: 'Import a backup', text: 'A backup of this app, or one of Tomato Notes.', action: 'Choose file' }).then(yes => yes && chooseBackup())
+} else if (location.search.startsWith('?image=')) {
+  const id = location.search.slice(7)
+  history.replaceState(null, '', 'app.html')
+  if (engine.records('note').some(note => note.id === id)) {
+    openEditor(id)
+    showMessage('Paste or drop an image, or choose one in the menu')
+  }
 }
