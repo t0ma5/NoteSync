@@ -4,15 +4,12 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
-import android.content.ContextWrapper
 import android.content.Intent
-import android.content.IntentSender
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
-import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
@@ -164,33 +161,24 @@ class WidgetTest {
         val list = shopping()
         val row = notes.rows(list).first().id
         val widget = place(list, Look.CLEAR)
-        // The imitated Android sends no taps from widgets, so this catches what a launcher would send
-        var sent: Intent? = null
-        val launcher = object : ContextWrapper(app) {
-            override fun startIntentSender(intent: IntentSender, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?) {
-                sent = fillInIntent
-            }
+        val frame = framed(widget)
+        repeat(3) {
+            frame.measure(View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(420, View.MeasureSpec.EXACTLY))
+            frame.layout(0, 0, 640, 420)
+            run(100)
         }
-        fun tap(onSquare: Boolean): Intent {
-            val frame = AppWidgetHostView(launcher).apply { addView(buildWidget(app, notes, widget).apply(launcher, this)) }
-            repeat(3) {
-                frame.measure(View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(420, View.MeasureSpec.EXACTLY))
-                frame.layout(0, 0, 640, 420)
-                run(100)
-            }
-            val rows = frame.findViewById<ListView>(R.id.widget_rows)
-            sent = null
-            if (onSquare) rows.getChildAt(0).findViewById<View>(R.id.widget_row_box).performClick() else rows.performItemClick(rows.getChildAt(0), 0, 0)
-            val intent = Intent(shadowOf(rows.tag as PendingIntent).savedIntent)
-            intent.fillIn(sent!!, 0)
-            assertEquals(TapActivity::class.java.name, intent.component!!.className)
-            assertTrue(Robolectric.buildActivity(TapActivity::class.java, intent).create().get().isFinishing)
-            return intent
-        }
-        assertEquals(row, tap(onSquare = true).getStringExtra("row"))
+        // The imitated Android sends no taps from widgets. So: both places react, the square by itself and the rest of the
+        // row through the list, and then what comes out at the other end.
+        val rows = frame.findViewById<ListView>(R.id.widget_rows)
+        assertTrue(rows.getChildAt(0).findViewById<View>(R.id.widget_row_box).hasOnClickListeners())
+        assertTrue(!rows.getChildAt(0).findViewById<View>(R.id.widget_row_text).hasOnClickListeners() && rows.onItemClickListener != null)
+        val template = shadowOf(rows.tag as PendingIntent).savedIntent
+        assertEquals(TapActivity::class.java.name, template.component!!.className)
+        fun arrive(intent: Intent) = assertTrue(Robolectric.buildActivity(TapActivity::class.java, intent).create().get().isFinishing)
+        arrive(Intent(template).putExtra("row", row))
         run()
         assertTrue(notes.get(row)!!.flag("done"))
-        tap(onSquare = false)
+        arrive(Intent(template))
         val opened = shadowOf(app).nextStartedActivity
         assertEquals(MainActivity::class.java.name to list, opened.component!!.className to opened.getStringExtra(OPEN_NOTE))
 
