@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,7 +28,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -199,7 +197,6 @@ fun MenuAction(@DrawableRes icon: Int, label: String, choices: () -> List<Choice
         DropdownMenu(
             open,
             { open = false },
-            Modifier.widthIn(min = 180.dp),
             containerColor = MaterialTheme.colorScheme.background,
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
@@ -209,15 +206,21 @@ fun MenuAction(@DrawableRes icon: Int, label: String, choices: () -> List<Choice
                 if (choice.divider) {
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 }
-                DropdownMenuItem(
-                    text = { Text(stringResource(choice.text) + if (choice.checked == true) "  •" else "", style = MaterialTheme.typography.bodyMedium) },
-                    onClick = {
-                        open = false
-                        choice.action()
-                    },
-                    modifier = if (choice.checked == null) Modifier else Modifier.semantics { toggleableState = ToggleableState(choice.checked) },
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                )
+                // Not a DropdownMenuItem: that one has a least width, which leaves short menus empty on one side
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            open = false
+                            choice.action()
+                        }
+                        .semantics { if (choice.checked != null) toggleableState = ToggleableState(choice.checked) }
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 20.dp),
+                    Alignment.CenterStart,
+                ) {
+                    Text(stringResource(choice.text) + if (choice.checked == true) "  •" else "", style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }

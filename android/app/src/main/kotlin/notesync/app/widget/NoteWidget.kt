@@ -51,7 +51,7 @@ class WidgetSettings(context: Context) {
     private val stored = context.getSharedPreferences("widgets", Context.MODE_PRIVATE)
 
     fun note(widget: Int): String? = stored.getString("note-$widget", null)
-    fun look(widget: Int): Look = Look.entries.find { it.name == stored.getString("look-$widget", null) } ?: Look.GLASS
+    fun look(widget: Int): Look = Look.entries.find { it.name == stored.getString("look-$widget", null) } ?: Look.CLEAR
     fun save(widget: Int, note: String, look: Look) = stored.edit().putString("note-$widget", note).putString("look-$widget", look.name).apply()
     fun forget(widget: Int) = stored.edit().remove("note-$widget").remove("look-$widget").apply()
 }

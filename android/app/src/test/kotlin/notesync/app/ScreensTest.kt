@@ -140,6 +140,10 @@ class ScreensTest {
     fun `list, tags, search, bin and light theme`() {
         fill()
         picture("list")
+        rule.onNodeWithContentDescription("New note").performClick()
+        picture("menu-new")
+        rule.onNodeWithText("Counter").assertIsDisplayed().performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
         rule.onNode(hasContentDescription("Bread")).performClick()
         rule.waitForIdle()
         assertTrue(notes.rows(notes.list().first().id).all { it.flag("done") })
