@@ -17,6 +17,7 @@ import android.widget.RemoteViews
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.core.widget.RemoteViewsCompat
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import notesync.app.MainActivity
@@ -32,8 +33,8 @@ import notesync.app.data.Record
 import notesync.app.data.TEXT
 import notesync.app.data.parseMarkdown
 
-private const val TICK = "notesync.app.TICK"
-private const val ROW = "row"
+internal const val TICK = "notesync.app.TICK"
+internal const val ROW = "row"
 private const val MAX_ROWS = 100
 private const val MAX_CHARS = 4000
 // Android stops a widget that works longer than about 10 seconds
@@ -105,11 +106,10 @@ fun buildWidget(context: Context, notes: Notes, widget: Int): RemoteViews {
     views.setInt(R.id.widget, "setBackgroundResource", settings.look(widget).background)
     val note = settings.note(widget)?.let(notes::current)?.let(notes::get)?.takeIf { it.number("trashed") == 0L }
 
-    val title = note?.text("title").orEmpty()
-    val isText = note?.text("type") == TEXT
-    views.setTextViewText(R.id.widget_title, if (note == null) context.getString(R.string.choose_note) else title.ifEmpty { context.getString(R.string.untitled) })
-    // A text without a title speaks for itself. A list needs something to tap that opens it.
-    views.setViewVisibility(R.id.widget_title, if (isText && title.isEmpty()) View.GONE else View.VISIBLE)
+    val title = if (note == null) context.getString(R.string.choose_note) else note.text("title")
+    views.setTextViewText(R.id.widget_title, title)
+    views.setViewVisibility(R.id.widget_title, if (title.isEmpty()) View.GONE else View.VISIBLE)
+    views.setViewPadding(R.id.widget_rows, 0, if (title.isEmpty()) context.pixels(6) else 0, 0, context.pixels(8))
 
     val open = if (note == null) {
         Intent(context, WidgetActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget)
@@ -127,9 +127,9 @@ fun buildWidget(context: Context, notes: Notes, widget: Int): RemoteViews {
     views.setPendingIntentTemplate(
         R.id.widget_rows,
         if (canTick) {
-            PendingIntent.getBroadcast(context, widget, Intent(context, NoteWidget::class.java).setAction(TICK), changeable)
+            PendingIntent.getActivity(context, widget, Intent(context, TapActivity::class.java).putExtra(OPEN_NOTE, note.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), changeable)
         } else {
-            // Another request code, or it would replace the one above
+            // Another request code, or it would replace the one for the title
             PendingIntent.getActivity(context, -widget, open, changeable)
         },
     )
@@ -139,6 +139,8 @@ fun buildWidget(context: Context, notes: Notes, widget: Int): RemoteViews {
     return views
 }
 
+private fun Context.pixels(dp: Int) = (dp * resources.displayMetrics.density).roundToInt()
+
 // id: null = a line of a text. done: null = without a box.
 class WidgetRow(val text: CharSequence, val id: String? = null, val done: Boolean? = null, val info: String = "") {
     fun build(context: Context) = RemoteViews(context.packageName, R.layout.widget_row).also { views ->
@@ -147,8 +149,11 @@ class WidgetRow(val text: CharSequence, val id: String? = null, val done: Boolea
         views.setViewVisibility(R.id.widget_row_info, if (info.isEmpty()) View.GONE else View.VISIBLE)
         views.setViewVisibility(R.id.widget_row_box, if (done == null) View.GONE else View.VISIBLE)
         views.setImageViewResource(R.id.widget_row_box, if (done == true) R.drawable.widget_box_done else R.drawable.widget_box)
-        views.setContentDescription(R.id.widget_row_box, if (done == true) context.getString(R.string.done) else null)
-        views.setOnClickFillInIntent(R.id.widget_row, Intent().putExtra(ROW, id))
+        views.setContentDescription(R.id.widget_row_box, if (done == true) "$text, ${context.getString(R.string.done)}" else text)
+        // The square brings its own space
+        views.setViewPadding(R.id.widget_row_text, if (done == null) context.pixels(14) else 0, 0, 0, 0)
+        views.setOnClickFillInIntent(R.id.widget_row, Intent())
+        views.setOnClickFillInIntent(R.id.widget_row_box, Intent().putExtra(ROW, id))
     }
 }
 

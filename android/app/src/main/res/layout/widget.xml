@@ -20,7 +20,7 @@
         android:shadowDy="1"
         android:shadowRadius="3"
         android:textColor="#FFFFFF"
-        android:textSize="15sp"
+        android:textSize="17sp"
         android:textStyle="bold" />
 
     <ListView

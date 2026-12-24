@@ -29,6 +29,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -37,6 +38,7 @@ import notesync.app.data.CHECKLIST
 import notesync.app.data.TEXT
 import notesync.app.widget.Look
 import notesync.app.widget.NoteWidget
+import notesync.app.widget.TapActivity
 import notesync.app.widget.WidgetActivity
 import notesync.app.widget.WidgetSettings
 import notesync.app.widget.buildWidget
@@ -114,7 +116,9 @@ class WidgetTest {
         val list = shopping()
         val text = notes.addNote(TEXT, null)
         notes.update(text, "title" to "Trip", "body" to "# Plan\nTrain at **9:05**\n\n- [x] Tickets\n- [ ] Hotel\n- umbrella")
-        val widgets = listOf(place(list, Look.GLASS), place(text, Look.CLEAR), place(list, Look.DARK))
+        val untitled = notes.addNote(CHECKLIST, null)
+        notes.addRows(untitled, "No title here\nOnly rows")
+        val widgets = listOf(place(list, Look.GLASS), place(text, Look.CLEAR), place(list, Look.DARK), place(untitled, Look.CLEAR))
         picture(widgets)
         fun title() = shadowOf(manager).getViewFor(widgets[0]).findViewById<TextView>(R.id.widget_title).text.toString()
         assertEquals("Shopping", title())
@@ -149,6 +153,34 @@ class WidgetTest {
         notes.update(row, "gone" to true)
         NoteWidget().onReceive(app, tick)
         run()
+    }
+
+    @Test
+    fun `the square ticks, the text opens the note, and without a title there is no line for it`() {
+        val list = shopping()
+        val row = notes.rows(list).first().id
+        val widget = place(list, Look.CLEAR)
+        fun tap(view: Int): Intent {
+            val frame = framed(widget)
+            repeat(3) {
+                frame.measure(View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(420, View.MeasureSpec.EXACTLY))
+                frame.layout(0, 0, 640, 420)
+                run(100)
+            }
+            frame.findViewById<ListView>(R.id.widget_rows).getChildAt(0).findViewById<View>(view).performClick()
+            return shadowOf(app).nextStartedActivity.also { Robolectric.buildActivity(TapActivity::class.java, it).create() }
+        }
+        assertEquals(row, tap(R.id.widget_row_box).getStringExtra("row"))
+        run()
+        assertTrue(notes.get(row)!!.flag("done"))
+        tap(R.id.widget_row)
+        val opened = shadowOf(app).nextStartedActivity
+        assertEquals(MainActivity::class.java.name to list, opened.component!!.className to opened.getStringExtra(OPEN_NOTE))
+
+        fun title() = framed(widget).findViewById<View>(R.id.widget_title).visibility
+        assertEquals(View.VISIBLE, title())
+        notes.update(list, "title" to "")
+        assertEquals(View.GONE, title())
     }
 
     @Test

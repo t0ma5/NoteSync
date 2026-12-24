@@ -20,7 +20,7 @@
         android:shadowDy="1"
         android:shadowRadius="3"
         android:textColor="#FFFFFF"
-        android:textSize="15sp"
+        android:textSize="17sp"
         android:textStyle="bold" />
 
     <TextView
@@ -32,7 +32,7 @@
         android:paddingVertical="6dp"
         android:text="@string/preview_one"
         android:textColor="#F2FFFFFF"
-        android:textSize="14sp"
+        android:textSize="17sp"
         android:drawableStart="@drawable/widget_box" />
 
     <TextView
@@ -44,6 +44,6 @@
         android:paddingVertical="6dp"
         android:text="@string/preview_two"
         android:textColor="#F2FFFFFF"
-        android:textSize="14sp"
+        android:textSize="17sp"
         android:drawableStart="@drawable/widget_box" />
 </LinearLayout>

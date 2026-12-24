@@ -98,6 +98,6 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
 
 ## Android widget
 
-Long press on the home screen → Widgets → Note. It shows a note or a list, and rows can be ticked there. A tap on the
-title opens the note. Long press → Reconfigure changes the note or the background (clear, glass, dark). It syncs every
+Long press on the home screen → Widgets → Note. It shows a note or a list, and scrolls when it is longer. In a
+list the square ticks a row; a tap on the text or the title opens the note. Long press → Reconfigure changes the note or the background (clear, glass, dark). It syncs every
 30 minutes, and after every tick.
