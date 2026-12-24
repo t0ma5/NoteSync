@@ -84,10 +84,12 @@ export function showSync() {
 function showConnect() {
   const field = h('input', { type: 'text', 'aria-label': 'Pairing code', autocomplete: 'off', spellcheck: false, placeholder: 'TN1.…' })
   const error = h('p', { className: 'error', role: 'alert', hidden: true })
-  const fail = text => {
+  const tell = (text, isError = false) => {
     error.textContent = text
+    error.className = isError ? 'error' : ''
     error.hidden = false
   }
+  const fail = text => tell(text, true)
   const close = showBox(h('form', {
     onsubmit: async event => {
       event.preventDefault()
@@ -96,12 +98,20 @@ function showConnect() {
         fail('This code is not complete.')
         return
       }
-      if (!await chrome.permissions.request({ origins: [`${code.server}/*`] })) {
-        fail('Without this permission the server can’t be reached.')
+      tell('If the browser asks for permission, allow it.')
+      try {
+        if (!await chrome.permissions.request({ origins: [`${code.server}/*`] })) {
+          fail('Without this permission the server can’t be reached.')
+          return
+        }
+        tell('Connecting…')
+        await tellBackground({ link: field.value.trim() })
+      } catch {
+        // After an update the page is new at once, the permissions and the background script only after a reload
+        fail('The extension was updated. Press its reload button in brave://extensions, then try again.')
         return
       }
       close()
-      await tellBackground({ link: field.value.trim() })
       await read()
       showMessage(status?.problem ? describe() : 'Connected')
     }
