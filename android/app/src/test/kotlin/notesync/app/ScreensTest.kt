@@ -404,10 +404,13 @@ class ScreensTest {
 
     @Test
     fun `the weekly backup is saved once`() {
+        // The app looks by itself too, and must not do it in the middle of this
+        rule.runOnIdle { app.weeklyBackup = false }
         fill()
         app.getSharedPreferences("settings", 0).edit().remove("lastBackup").commit()
         fun saved() = shadowOf(app.contentResolver).insertStatements.map { it.contentValues }
         val before = saved().size
+        rule.runOnIdle { app.weeklyBackup = true }
         rule.runOnUiThread { app.scope.launch { app.tick() } }
         rule.waitUntil(5_000) { app.getSharedPreferences("settings", 0).getLong("lastBackup", 0) > 0 }
         val file = saved().last()
