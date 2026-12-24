@@ -84,6 +84,8 @@ fun ListScreen(
     onAddShared: () -> Unit,
     // Null for everyone but the admin
     onPeople: (() -> Unit)?,
+    startSearch: Boolean,
+    onSearching: () -> Unit,
     now: Long,
     light: Boolean,
     onLight: (Boolean) -> Unit,
@@ -97,9 +99,16 @@ fun ListScreen(
     var chosenTag by rememberSaveable { mutableStateOf<String?>(null) }
     var toDelete by remember { mutableStateOf<List<String>>(emptyList()) }
     val tags = notes.tags()
-    val tag = chosenTag?.takeIf { it in tags && !inBin }
+    val tag = tags.find { it.equals(chosenTag, ignoreCase = true) }?.takeIf { !inBin }
+    LaunchedEffect(startSearch) {
+        if (startSearch) {
+            inBin = false
+            words = ""
+            onSearching()
+        }
+    }
     val shown = (if (inBin) notes.bin() else notes.list())
-        .filter { (tag == null || tag in it.list("tags")) && notes.matches(it, words.orEmpty()) }
+        .filter { (tag == null || notes.hasTag(it, tag)) && notes.matches(it, words.orEmpty()) }
         .associateBy { it.id }
     val reorder = rememberReorder(listState)
     val order = reorder.order?.filter { it in shown }.orEmpty()

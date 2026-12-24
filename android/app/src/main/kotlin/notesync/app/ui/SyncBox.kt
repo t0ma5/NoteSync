@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.annotation.StringRes
@@ -12,42 +13,49 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillManager
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import notesync.app.NotesApp
 import notesync.app.R
 import notesync.app.data.Joined
-import notesync.app.data.Notes
-import notesync.app.data.Problem
 import notesync.app.data.Keys
+import notesync.app.data.Notes
 import notesync.app.data.PAIRING
-import notesync.app.data.readCode
+import notesync.app.data.Problem
 import notesync.app.data.Sync
 import notesync.app.data.SyncStatus
+import notesync.app.data.readCode
 
 // For the top of the list: only when something is wrong
 @Composable
@@ -75,6 +83,22 @@ private fun describe(status: SyncStatus): String {
 @Composable
 fun SyncBox(sync: Sync, scope: CoroutineScope, messages: Messages, onClose: () -> Unit) {
     var askDisconnect by rememberSaveable { mutableStateOf(false) }
+    val activity = LocalActivity.current
+    val app = LocalContext.current.applicationContext as NotesApp
+    val resources = LocalResources.current
+    val saveCode = {
+        val code = app.code
+        if (activity != null && code != null) {
+            scope.launch {
+                when (activity.savePairingCode(code)) {
+                    Saved.YES -> messages.show(resources.getString(R.string.code_saved))
+                    Saved.IMPOSSIBLE -> messages.show(resources.getString(R.string.no_password_manager))
+                    Saved.NO -> {}
+                }
+            }
+        }
+        onClose()
+    }
     when {
         !sync.isLinked -> ConnectBox(sync, scope, messages, onClose)
         askDisconnect -> Question(
@@ -86,8 +110,9 @@ fun SyncBox(sync: Sync, scope: CoroutineScope, messages: Messages, onClose: () -
         )
         else -> ActionBox(
             stringResource(R.string.sync), describe(sync.status), onClose,
-            listOf(
+            listOfNotNull(
                 Action(stringResource(R.string.disconnect)) { askDisconnect = true },
+                Action(stringResource(R.string.save_code), onClick = saveCode).takeIf { hasPasswordManager },
                 Action(stringResource(R.string.sync_now)) { scope.launch { sync.sync() } },
                 Action(stringResource(R.string.close), strong = true, onClick = onClose),
             ),
@@ -98,11 +123,15 @@ fun SyncBox(sync: Sync, scope: CoroutineScope, messages: Messages, onClose: () -
 @Composable
 private fun ConnectBox(sync: Sync, scope: CoroutineScope, messages: Messages, onClose: () -> Unit) {
     val resources = LocalResources.current
+    val activity = LocalActivity.current
     CodeBox(R.string.sync, R.string.sync_intro, R.string.connect, R.string.pairing_code, scope, onClose) { code ->
         if (!sync.connect(code)) {
             R.string.code_incomplete
         } else {
             messages.show(resources.getString(if (sync.status.problem == null) R.string.connected else R.string.not_synced))
+            if (hasPasswordManager && activity != null && sync.status.problem == null) {
+                scope.launch { activity.savePairingCode(code.trim()) }
+            }
             null
         }
     }
@@ -137,10 +166,15 @@ private fun CodeBox(
     val context = LocalContext.current
     var code by rememberSaveable { mutableStateOf("") }
     var problem by remember { mutableStateOf<Int?>(null) }
+    val isPairing = label == R.string.pairing_code
+    var autofill by remember { mutableStateOf<AutofillManager?>(null) }
     val use = { text: String ->
         scope.launch {
             problem = onCode(text)
             if (problem == null) {
+                if (isPairing && !hasPasswordManager) {
+                    autofill?.commit()
+                }
                 onClose()
             }
         }
@@ -175,9 +209,12 @@ private fun CodeBox(
             Action(stringResource(R.string.scan), strong = true, onClick = scan),
         ),
     ) {
+        val ofWindow = LocalAutofillManager.current
+        SideEffect { autofill = ofWindow }
         PlainField(
             code, { code = it }, stringResource(label),
-            Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant).padding(14.dp),
+            // Password managers offer the code where they see a field for a password
+            (if (isPairing) Modifier.semantics { contentType = ContentType.Password } else Modifier).fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant).padding(14.dp),
             stringResource(label), MaterialTheme.typography.bodyMedium, singleLine = true,
             keyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
         )

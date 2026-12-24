@@ -52,16 +52,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import notesync.app.BACKUP_TYPE
 import notesync.app.Incoming
 import notesync.app.NotesApp
 import notesync.app.R
-import notesync.app.BACKUP_TYPE
+import notesync.app.SEARCH
 import notesync.app.canSaveToDownloads
 import notesync.app.data.Backup
+import notesync.app.data.CHECKLIST
 import notesync.app.data.Imported
 import notesync.app.data.Keys
 import notesync.app.data.Notes
 import notesync.app.data.Sync
+import notesync.app.data.TEXT
 import notesync.app.data.importBackup
 import notesync.app.data.importTomatoBackup
 import notesync.app.data.openTomatoBackup
@@ -95,6 +98,9 @@ fun NotesScreens(
     now: Long = System.currentTimeMillis(),
     incoming: Incoming? = null,
     onIncoming: () -> Unit = {},
+    // From a shortcut: the type of a new note, or SEARCH
+    start: String? = null,
+    onStarted: () -> Unit = {},
     onLight: (Boolean) -> Unit,
 ) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -107,6 +113,7 @@ fun NotesScreens(
     val finishNote = remember { mutableStateOf({}) }
     var addShared by rememberSaveable { mutableStateOf(false) }
     var shareId by rememberSaveable { mutableStateOf<String?>(null) }
+    var startSearch by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val host = remember { SnackbarHostState() }
     val undo = stringResource(R.string.undo)
@@ -127,6 +134,20 @@ fun NotesScreens(
                     openId = id
                 }
                 onOpened()
+            }
+        }
+        LaunchedEffect(start) {
+            if (start != null) {
+                finishNote.value()
+                cameFrom = emptyList()
+                showSync = false
+                showPeople = false
+                addShared = false
+                shareId = null
+                startSearch = start == SEARCH
+                isNew = start in listOf(TEXT, CHECKLIST)
+                openId = if (isNew) notes.addNote(start, null) else null
+                onStarted()
             }
         }
         Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
@@ -165,7 +186,7 @@ fun NotesScreens(
             CompositionLocalProvider(LocalOpenNote provides follow) {
                 if (note == null) {
                     val files = rememberBackupFiles(notes, sync, messages)
-                    ListScreen(notes, listState, messages, files, pasteNew, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, now, light, onLight) { id, new ->
+                    ListScreen(notes, listState, messages, files, pasteNew, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, startSearch, { startSearch = false }, now, light, onLight) { id, new ->
                         openId = id
                         isNew = new
                     }

@@ -81,8 +81,15 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
   above the text, are encrypted like notes, and are kept on every device.
 - **Backups** are encrypted with the pairing code: Import opens them on a device with the same code, and otherwise asks
   for it. Without that code nobody can open them. Before sync is set up there is no code, and backups are not encrypted.
-- **Share to NoteSync:** in Android, share text or a link from any app to NoteSync and choose a note, or a new one. In the
-  browser, right-click a marked text, a link or a page → Save to NoteSync.
+- **Saving from the web:** in the browser, right-click a marked text, a link, an image or a page → Save to NoteSync.
+  Everything from one page goes into one note, with its address and the tag `saved`, so the filter shows all of it. In
+  Android, share text, a link or an image from any app to NoteSync and choose a note, or a new one. Nothing is read from
+  a page before you choose Save there.
+- **Tags:** write `#work` anywhere in a note, or use the field for tags under it. The filter above the list shows them.
+  Tags in quotes and code don't count.
+- **Shortcuts** (Android): long press on the app icon → New note, New checklist or Search.
+- **Pairing code in the password manager** (Android): offered after connecting, and later in menu → Sync → Save code
+  (Android 14 or later). Whoever loses all devices needs this code: nobody can open the notes or backups without it.
 - **Reminders:** note menu → Remind me. A due one stays on top of the list until it is done. They only show while the
   notes are open; there are no system notifications.
 - **Reminders that repeat:** every day, week, month or year. After Done it comes back at the next time, and a checklist is

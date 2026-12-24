@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { decryptRecord, deriveKeys, encryptRecord, makeCode, newVaultKey, PAIRING, readCode, SHARING, toHex } from '../extension/shared/crypto.js'
-import { Clock, mergeText, newId, orderBetween } from '../extension/shared/records.js'
+import { Clock, mergeText, newId, orderBetween, tagsIn } from '../extension/shared/records.js'
 import { makeServer } from './helpers.js'
 
 test('a record opens only with its key and its id, and not when changed', async () => {
@@ -52,7 +52,15 @@ test('fixed values', async () => {
   if (!existsSync(file)) {
     writeFileSync(file, JSON.stringify(actual, null, 2) + '\n')
   }
-  assert.deepEqual(actual, JSON.parse(readFileSync(file, 'utf8')))
+  const { tags, ...expected } = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(actual, expected)
+})
+
+test('tags written in a text', () => {
+  const { tags } = JSON.parse(readFileSync(new URL('./shared/vectors.json', import.meta.url), 'utf8'))
+  for (const [text, expected] of tags) {
+    assert.deepEqual(tagsIn(text), expected, text)
+  }
 })
 
 test('order keys stay sorted and short', () => {

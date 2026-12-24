@@ -3,10 +3,10 @@ import nodeCrypto from 'node:crypto'
 import { test } from 'node:test'
 import { importBackup, LOCKED, makeBackup, needsPassword, openTomatoBackup } from '../extension/src/backup.js'
 import { parseMarkdown } from '../extension/src/markdown.js'
-import { clipToNote } from '../extension/src/clip.js'
+import { clipToNote, saveClip } from '../extension/src/clip.js'
 import { mergeCopies } from '../extension/shared/engine.js'
 import { keepVersion, PAUSE, readContents } from '../extension/shared/versions.js'
-import { compareOrder, getField, nextTime, withFields } from '../extension/shared/records.js'
+import { compareOrder, getField, nextTime, tagsIn, withFields } from '../extension/shared/records.js'
 import { contents, makeDevice, makeServer } from './helpers.js'
 
 const TOMATO = JSON.stringify({
@@ -248,9 +248,22 @@ test('an older version of a list is put back, also of a shared one', async () =>
 
 test('what a right click saves', () => {
   const page = { title: ' A page ', url: 'https://a.fi/x' }
-  assert.deepEqual(clipToNote({ selection: 'one\r\ntwo ', page }), { title: 'A page', body: 'one\ntwo\n\nhttps://a.fi/x' })
-  assert.deepEqual(clipToNote({ link: 'https://b.fi/', page }), { title: 'A page', body: 'https://b.fi/' })
-  assert.deepEqual(clipToNote({ link: 'javascript:alert(1)', page: {} }), { title: '', body: '' })
+  assert.deepEqual(clipToNote({ selection: 'one\r\n\r\ntwo ', page }), { title: 'A page', address: 'https://a.fi/x', quote: '> one\n>\n> two' })
+  assert.deepEqual(clipToNote({ link: 'https://b.fi/?a=1&utm_source=x&fbclid=y', linkText: 'Read\n more', page }), { title: 'Read more', address: 'https://b.fi/?a=1', quote: '' })
+  assert.deepEqual(clipToNote({ page: { ...page, description: 'About  it' } }), { title: 'A page', address: 'https://a.fi/x', quote: '> About it' })
+  assert.deepEqual(clipToNote({ link: 'javascript:alert(1)', page: {} }), { title: '', address: '', quote: '' })
+})
+
+test('what is saved from one page goes into one note', async () => {
+  const pc = (await makeServer()).device('pc')
+  const page = { title: 'A page', url: 'https://a.fi/x' }
+  const id = await saveClip(pc, clipToNote({ page }))
+  const save = selection => saveClip(pc, clipToNote({ selection, page }))
+  assert.deepEqual([await save('one #tag'), await save('two'), await save('two')], [id, id, id])
+  assert.equal(getField(pc.get(id), 'body'), 'https://a.fi/x\n\n> one #tag\n\n> two')
+  assert.deepEqual([getField(pc.get(id), 'tags'), tagsIn(getField(pc.get(id), 'body'))], [['saved'], []])
+  await pc.update(id, { trashed: 1 })
+  assert.notEqual(await save('three'), id)
 })
 
 test('Markdown', () => {

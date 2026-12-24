@@ -27,6 +27,9 @@ private const val STAMP_TIME = 13
 data class Entry(val record: Record, val seq: Long = 0, val dirty: Boolean = true, val base: Field? = null, val space: String? = null)
 
 private val LINK = Regex("""\[\[([^\[\]\n]+)\]\]""")
+// The tag of what was saved from the web, in the extension too
+private const val SAVED = "saved"
+private val ADDRESS = Regex("""https?://\S""", RegexOption.IGNORE_CASE)
 private val OWN_FIELDS = setOf("pinned", "order", "tags", "trashed", "readOnly", "remind", "repeat")
 
 // The same key gives the same id on every device, so joining twice is joining once
@@ -121,7 +124,12 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
 
     fun bin(): List<Record> = records("note").filter { it.number("trashed") != 0L }.sortedByDescending { it.number("trashed") }
 
-    fun tags(): List<String> = list().flatMap { it.list("tags") }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
+    // Those of its own field, and those that are written in it as #word
+    private fun tagsOf(note: Record): List<String> =
+        note.list("tags") + (listOf(note.text("title"), note.text("body")) + rows(note.id).map { it.text("text") }).flatMap(::tagsIn)
+
+    fun hasTag(note: Record, tag: String) = tagsOf(note).any { it.equals(tag, ignoreCase = true) }
+    fun tags(): List<String> = list().flatMap(::tagsOf).distinctBy { it.lowercase() }.sortedWith(String.CASE_INSENSITIVE_ORDER)
 
     fun matches(note: Record, words: String): Boolean = words.isBlank() ||
         (listOf(note.text("title"), note.text("body")) + note.list("tags") + rows(note.id).map { it.text("text") })
@@ -305,7 +313,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     fun addText(noteId: String?, title: String, text: String): String {
         val note = noteId?.let(::get)
         if (note == null) {
-            return addNote(TEXT, null).also { update(it, "title" to title.replace('\n', ' ').trim(), "body" to text.trim()) }
+            return addNote(TEXT, SAVED.takeIf { ADDRESS.containsMatchIn(text) }).also { update(it, "title" to title.replace('\n', ' ').trim(), "body" to text.trim()) }
         }
         if (note.text("type") == TEXT) {
             update(note.id, "body" to listOf(note.text("body").trimEnd(), text.trim()).filter { it.isNotEmpty() }.joinToString("\n\n"))

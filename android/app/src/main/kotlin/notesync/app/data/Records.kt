@@ -255,3 +255,17 @@ fun mergeText(baseText: String, textA: String, textB: String): String? {
     }
     return result.joinToString("\n")
 }
+
+// The tags written in a text, as in "call Mika #work". Quotes and code don't count, they are mostly not one's own words,
+// and neither do colors like #a1b2c3.
+fun tagsIn(text: String): List<String> {
+    if ('#' !in text) {
+        return emptyList()
+    }
+    val own = text.replace(FENCED, "").lines().filter { !it.trimStart().startsWith(">") }.joinToString("\n")
+    return HASHTAG.findAll(own).map { it.groupValues[1] }.filter { !COLOR.matches(it) }.toList()
+}
+
+private val FENCED = Regex("""```[\s\S]*?(?:```|$)""")
+private val HASHTAG = Regex("""(?<![^\s(])#(\p{L}[\p{L}\p{N}_-]*)""")
+private val COLOR = Regex("""(?=.*\d)[0-9a-f]{6}|([a-f])\1{2}(?:\1{3})?""", RegexOption.IGNORE_CASE)

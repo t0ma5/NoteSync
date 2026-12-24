@@ -83,6 +83,8 @@ dependencies {
     implementation(libs.androidx.core.remoteviews)
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.view)
+    // Without its part for Google Play services: Android 14 and later can do this by themselves
+    implementation(libs.androidx.credentials)
     implementation(libs.zxing.core)
 
     testImplementation(platform(libs.androidx.compose.bom))

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long press on the icon. Android clears the task it starts these in, so they go through TapActivity, which has one of
+     its own. The note that is open stays open until then. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="note"
+        android:icon="@drawable/shortcut_note"
+        android:shortcutShortLabel="@string/new_note">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="notesync.app.widget.TapActivity"
+            android:targetPackage="notesync.app">
+            <extra
+                android:name="start"
+                android:value="text" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="checklist"
+        android:icon="@drawable/shortcut_checklist"
+        android:shortcutShortLabel="@string/new_checklist">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="notesync.app.widget.TapActivity"
+            android:targetPackage="notesync.app">
+            <extra
+                android:name="start"
+                android:value="checklist" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:icon="@drawable/shortcut_search"
+        android:shortcutShortLabel="@string/search">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="notesync.app.widget.TapActivity"
+            android:targetPackage="notesync.app">
+            <extra
+                android:name="start"
+                android:value="search" />
+        </intent>
+    </shortcut>
+</shortcuts>

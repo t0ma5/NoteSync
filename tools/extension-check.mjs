@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deriveKeys, makeCode, newVaultKey, PAIRING } from '../extension/shared/crypto.js'
@@ -16,11 +17,12 @@ setTimeout(() => {
   process.exit(1)
 }, 100_000).unref()
 
-// The same extension, but allowed to reach this PC without asking: nobody can click on the question here
+// The same extension, but allowed to reach this PC and to read pages without asking: nobody can click on the question or
+// on the right-click menu here
 const extension = join(folder, 'extension')
 cpSync(join(import.meta.dirname, '../extension'), extension, { recursive: true })
 const manifest = JSON.parse(readFileSync(join(extension, 'manifest.json'), 'utf8'))
-manifest.host_permissions = ['http://localhost/*']
+manifest.host_permissions = ['<all_urls>']
 writeFileSync(join(extension, 'manifest.json'), JSON.stringify(manifest))
 
 async function openBrowser(name) {
@@ -62,6 +64,7 @@ async function openBrowser(name) {
       const { exceptionDetails } = await send('Runtime.evaluate', { expression }, sessionId)
       assert.equal(exceptionDetails, undefined)
     },
+    openPage: url => send('Target.createTarget', { url, newWindow: true, width: 800, height: 600 }),
     async open(query = '') {
       const { targetId } = await send('Target.createTarget', { url: `chrome-extension://${id}/app.html${query}`, newWindow: true, width: 420, height: 640 })
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
@@ -230,8 +233,49 @@ try {
   // The four extras
   await pageA.run(sync)
   await a.runInBackground(`chrome.contextMenus.onClicked.dispatch({ menuItemId: 'selection', selectionText: 'Marked words', pageUrl: 'https://example.com/a' }, { id: -1, title: 'Example page' })`)
-  assert.equal(await pageA.run(`await until(() => titles().includes('Example page')); ${bodyOf('Example page')} const text = body.value; button('Back').click(); await wait(100); return text`), 'Marked words\n\nhttps://example.com/a')
-  console.log('a right click on a page saves the marked text')
+  assert.equal(await pageA.run(`await until(() => titles().includes('Example page')); ${bodyOf('Example page')} const text = body.value; button('Back').click(); await wait(100); return text`), 'https://example.com/a\n\n> Marked words')
+
+  // A page with two images. The browser doesn't hand out the one from another address, so that one is taken off the screen.
+  const site = createServer((request, response) => {
+    if (request.url.startsWith('/pic')) {
+      response.setHeader('Content-Type', 'image/png')
+      response.end(readFileSync(join(import.meta.dirname, '../extension/icons/128.png')))
+      return
+    }
+    response.setHeader('Content-Type', 'text/html')
+    response.end(`<title>Soup</title><meta name="description" content="How to  cook it"><body style="margin:0;background:#fff">
+      <a href="/other?utm_source=x">Another <b>soup</b></a><br><img src="/pic1.png" width="64"><br>
+      <img src="http://127.0.0.1:${site.address().port}/pic2.png" width="200" height="100" style="position:absolute;left:300px;top:200px">`)
+  })
+  await new Promise(resolve => site.listen(0, resolve))
+  const address = `http://localhost:${site.address().port}/`
+  await a.openPage(address)
+  await wait(500)
+  const save = info => a.runInBackground(`chrome.tabs.query({ url: '${address}*' }).then(([tab]) => chrome.contextMenus.onClicked.dispatch({ pageUrl: tab.url, frameId: 0, ...${JSON.stringify(info)} }, tab))`)
+  await save({ menuItemId: 'page' })
+  await pageA.run("await until(() => titles().includes('Soup'))")
+  await save({ menuItemId: 'link', linkUrl: `${address}other?utm_source=x` })
+  await pageA.run("await until(() => titles().includes('Another soup'))")
+  await save({ menuItemId: 'image', srcUrl: `${address}pic1.png` })
+  await pageA.run(`button('Soup').click(); await until(() => $('#editor .image img')?.naturalWidth === 128)`)
+  await save({ menuItemId: 'image', srcUrl: `http://127.0.0.1:${site.address().port}/pic2.png` })
+  const sizes = await pageA.run(`await until(() => document.querySelectorAll('#editor .image img').length === 2 && [...document.querySelectorAll('#editor .image img')].every(image => image.naturalWidth)); await wait(200)
+    return [...document.querySelectorAll('#editor .image img')].map(image => [image.naturalWidth, image.naturalHeight])`)
+  assert.equal(sizes[1][0] / sizes[1][1], 2)
+  await pageA.picture('saved-page')
+  assert.equal(await pageA.run(`if (button('Edit')) button('Edit').click(); const text = $('#editor .body').value; button('Back').click(); await wait(100); return text`), `${address}\n\n> How to cook it`)
+  assert.equal(await pageA.run(`${bodyOf('Another soup')} const text = body.value; button('Back').click(); await wait(100); return text`), `${address}other`)
+  site.closeAllConnections()
+  site.close()
+
+  // Tags in the text, and the filter with everything that was saved
+  await pageA.run(`${bodyOf('Plan')} type(body, body.value + '\\n#Work'); await wait(300); button('Back').click(); await wait(200); button('Work', $('#chips')).click(); await wait(100)`)
+  assert.deepEqual(await pageA.run('return titles()'), ['Plan'])
+  await pageA.run("button('saved', $('#chips')).click(); await wait(100)")
+  await pageA.picture('saved')
+  assert.deepEqual(await pageA.run('return titles()'), ['Another soup', 'Example page', 'Soup'])
+  await pageA.run("button('All', $('#chips')).click(); await wait(100)")
+  console.log('a right click saves text, pages, links and images, one note for each page; #tags work')
 
   assert.equal(await pageA.run(`${bodyOf('Plan')} const before = body.value; type(body, 'x'.repeat(150)); await wait(200); type(body, 'Oops'); await wait(300)
     button('More').click(); await wait(100); button('Older versions').click(); await until(() => $('.versions button')); return $('.versions .first').textContent`), 'x'.repeat(150))

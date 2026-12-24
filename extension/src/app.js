@@ -1,5 +1,5 @@
 import { cleanImages } from '../shared/images.js'
-import { compareOrder, getField, linkName, newId, orderBetween } from '../shared/records.js'
+import { compareOrder, getField, linkName, newId, orderBetween, tagsIn } from '../shared/records.js'
 import { importBackup, LOCKED, needsPassword, openTomatoBackup } from './backup.js'
 import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
 import { askNote, askReminder, backupIfDue, isBackupOn, isDue, remindTime, saveBackup, setBackupOn, showTime, showVersions } from './extras.js'
@@ -27,6 +27,9 @@ let showBin = false
 const typeOf = note => getField(note, 'type') ?? 'text'
 const titleOf = note => getField(note, 'title') ?? ''
 const tagsOf = note => getField(note, 'tags') ?? []
+// With those that are written in it as #word
+const allTagsOf = note => [...tagsOf(note), ...[titleOf(note), getField(note, 'body') ?? '', ...rowsOf(note.id).map(row => getField(row, 'text') ?? '')].flatMap(tagsIn)]
+const isTag = (a, b) => a.toLowerCase() === b?.toLowerCase()
 const isTrashed = note => Boolean(getField(note, 'trashed'))
 const isPinned = note => Boolean(getField(note, 'pinned'))
 
@@ -46,7 +49,7 @@ function visibleNotes() {
     ? engine.records('note').filter(isTrashed).sort((a, b) => getField(b, 'trashed') - getField(a, 'trashed'))
     : sortedNotes()
   return notes.filter(note => {
-    if (!showBin && filter && !tagsOf(note).includes(filter)) {
+    if (!showBin && filter && !allTagsOf(note).some(tag => isTag(tag, filter))) {
       return false
     }
     return !words || [titleOf(note), getField(note, 'body') ?? '', ...tagsOf(note), ...rowsOf(note.id).map(row => getField(row, 'text') ?? '')]
@@ -351,10 +354,9 @@ function emptyMessage() {
 }
 
 function renderTags() {
-  const tags = [...new Set(sortedNotes().flatMap(tagsOf))].sort((a, b) => a.localeCompare(b))
-  if (!tags.includes(filter)) {
-    filter = null
-  }
+  // The first way it is written counts for all
+  const tags = [...Map.groupBy(sortedNotes().flatMap(allTagsOf), tag => tag.toLowerCase()).values()].map(([tag]) => tag).sort((a, b) => a.localeCompare(b))
+  filter = tags.find(tag => isTag(tag, filter)) ?? null
   const looks = JSON.stringify([tags, filter, showBin])
   if ($('chips').dataset.looks === looks) {
     return

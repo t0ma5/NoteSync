@@ -52,6 +52,7 @@ import notesync.app.data.nextTime
 import notesync.app.data.openTomatoBackup
 import notesync.app.data.orderBetween
 import notesync.app.data.parseMarkdown
+import notesync.app.data.tagsIn
 import notesync.app.data.with
 import notesync.app.ui.readQrCode
 
@@ -103,6 +104,9 @@ class DataTest {
         val vectors = Json.parseToJsonElement(javaClass.getResource("/vectors.json")!!.readText()).jsonObject
         for (order in vectors.getValue("orders").jsonArray.map { it.jsonArray }) {
             assertEquals(order[2].jsonPrimitive.content, orderBetween(order[0].jsonPrimitive.content, order[1].jsonPrimitive.contentOrNull))
+        }
+        for ((text, tags) in vectors.getValue("tags").jsonArray.map { it.jsonArray }) {
+            assertEquals(tags.jsonArray.map { it.jsonPrimitive.content }, tagsIn(text.jsonPrimitive.content))
         }
         val json = vectors.getValue("recordJson").jsonPrimitive.content
         assertEquals(json, Record.fromJson(Json.parseToJsonElement(json)).toJson().toString())

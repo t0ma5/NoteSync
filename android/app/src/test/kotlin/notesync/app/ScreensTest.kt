@@ -44,6 +44,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -64,6 +65,7 @@ import notesync.app.ui.Messages
 import notesync.app.ui.NotesScreens
 import notesync.app.ui.NotesTheme
 import notesync.app.ui.SyncBox
+import notesync.app.widget.TapActivity
 
 // Runs the real app without a phone, and saves pictures of it in build/screenshots
 @RunWith(RobolectricTestRunner::class)
@@ -388,6 +390,34 @@ class ScreensTest {
     }
 
     @Test
+    fun `the shortcuts of the icon, and a tag in the text`() {
+        fill()
+        fun start(what: String) {
+            val tap = Intent(app, TapActivity::class.java).putExtra(START, what)
+            Robolectric.buildActivity(TapActivity::class.java, tap).create()
+            val next = generateSequence { shadowOf(app).nextStartedActivity }.last()
+            assertEquals(MainActivity::class.java.name, next.component!!.className)
+            rule.runOnUiThread { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, next) }
+            rule.waitForIdle()
+        }
+        val before = notes.list().size
+        start(CHECKLIST)
+        rule.onNodeWithContentDescription("Title").performTextInput("Party #Fun")
+        // The one that is open is kept, the empty one after it is not
+        start(TEXT)
+        start(SEARCH)
+        assertEquals(before + 1, notes.list().size)
+        rule.onNode(hasSetTextAction()).performTextInput("party")
+        rule.onNodeWithText("Party #Fun").assertIsDisplayed()
+        rule.onNodeWithText("Work").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Close search").performClick()
+        rule.onNodeWithText("FUN").performClick()
+        rule.onNodeWithText("Party #Fun").assertIsDisplayed()
+        rule.onNodeWithText("Trip to Tampere").assertDoesNotExist()
+        assertEquals(1, notes.tags().count { it.equals("fun", ignoreCase = true) })
+    }
+
+    @Test
     fun `text shared by another app`() {
         fill()
         fun send(text: String) = rule.runOnUiThread {
@@ -400,6 +430,7 @@ class ScreensTest {
         rule.onNodeWithText("+ New note").performClick()
         rule.waitForIdle()
         assertEquals("https://example.com/new", notes.list().first { it.text("title") == "A page" }.text("body"))
+        assertEquals(listOf("saved"), notes.list().first { it.text("title") == "A page" }.list("tags"))
         // With that note open, into a list
         send("Oranges\nApples")
         rule.onAllNodesWithText("Shopping").onLast().performClick()

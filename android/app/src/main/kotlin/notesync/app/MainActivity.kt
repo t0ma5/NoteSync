@@ -42,6 +42,9 @@ import notesync.app.ui.NotesTheme
 import notesync.app.widget.showWidgets
 
 const val OPEN_NOTE = "note"
+// What to begin with: a type of note, or SEARCH
+const val START = "start"
+const val SEARCH = "search"
 private const val SYNC_EVERY = 60_000L
 private const val WIDGET_DELAY = 300L
 
@@ -159,6 +162,7 @@ data class Incoming(val title: String, val text: String, val images: List<Uri> =
 class MainActivity : ComponentActivity() {
     // A note that a widget wants to be opened
     private var toOpen by mutableStateOf<String?>(null)
+    private var toStart by mutableStateOf<String?>(null)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -169,6 +173,7 @@ class MainActivity : ComponentActivity() {
         toOpen = intent.getStringExtra(OPEN_NOTE)
         // Opened again from the list of recent apps, it still has the old text
         val isOld = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        toStart = intent.getStringExtra(START).takeIf { !isOld }
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
         val images = when {
             intent.type?.startsWith("image/") != true -> emptyList()
@@ -192,7 +197,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(app.light) { setBars(app.light) }
             NotesTheme(app.light) {
                 LockGate(app.lock) {
-                    NotesScreens(app.notes, app.sync, toOpen, { toOpen = null }, app.light, app.now, app.incoming, { app.incoming = null }) { app.light = it }
+                    NotesScreens(app.notes, app.sync, toOpen, { toOpen = null }, app.light, app.now, app.incoming, { app.incoming = null }, toStart, { toStart = null }) { app.light = it }
                 }
             }
         }

@@ -1,7 +1,8 @@
 // The only part that talks to the server. The windows send it messages; it starts, syncs, and stops again by itself.
 import { deriveKeys, PAIRING, readCode } from '../shared/crypto.js'
 import { syncWithImages } from '../shared/images.js'
-import { clipToNote } from './clip.js'
+import { clipToNote, saveClip } from './clip.js'
+import { prepareImage } from './prepare.js'
 import { getMeta, openNotes, setMeta } from './storage.js'
 
 const WAIT_AFTER_CHANGE = 2000
@@ -124,6 +125,7 @@ chrome.runtime.onInstalled.addListener(() => {
     for (const [id, title, contexts] of [
       ['selection', 'Save text to NoteSync', ['selection']],
       ['link', 'Save link to NoteSync', ['link']],
+      ['image', 'Save image to NoteSync', ['image']],
       ['page', 'Save page to NoteSync', ['page']]
     ]) {
       chrome.contextMenus.create({ id, title, contexts })
@@ -131,24 +133,86 @@ chrome.runtime.onInstalled.addListener(() => {
   })
 })
 
-// The menu only gives the text without its line breaks. Some pages can't be asked, for example a PDF.
-async function readSelection({ selectionText, frameId }, tab) {
-  try {
-    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frameId ?? 0] }, func: () => getSelection().toString() })
-    return result?.trim() ? result : selectionText
-  } catch {
-    return selectionText
+// These two run in the page
+
+function readPage(address) {
+  const link = address && [...document.links].find(({ href }) => href === address)
+  return {
+    // The menu only gives the text without its line breaks
+    selection: getSelection().toString(),
+    linkText: link?.innerText ?? '',
+    description: document.querySelector('meta[name="description"], meta[property="og:description"]')?.content ?? ''
   }
 }
 
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  const selection = info.menuItemId === 'selection' ? await readSelection(info, tab) : ''
-  const page = { title: tab?.title, url: info.pageUrl ?? tab?.url }
-  const saved = await inTurn(async () => {
+async function readImage(address) {
+  let data = null
+  try {
+    const response = await fetch(address)
+    const blob = await response.blob()
+    data = !response.ok || blob.size > 20_000_000 ? null : await new Promise(resolve => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.onerror = () => resolve(null)
+      reader.readAsDataURL(blob)
+    })
+  } catch {
+    // Many sites keep their images on another server, which only lets the page show them
+  }
+  const shown = [...document.images].filter(({ currentSrc, src }) => currentSrc === address || src === address).map(image => image.getBoundingClientRect())
+    .find(({ top, left, bottom, right }) => bottom > 0 && right > 0 && top < innerHeight && left < innerWidth)
+  return { data, screen: [innerWidth, innerHeight], place: shown && { left: shown.left, top: shown.top, right: shown.right, bottom: shown.bottom } }
+}
+
+// Resolves to null where it is not allowed, for example in a PDF or in the settings of the browser
+async function runInPage(tab, frameId, func, arg) {
+  try {
+    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frameId ?? 0] }, func, args: [arg ?? null] })
+    return result
+  } catch {
+    return null
+  }
+}
+
+// The file when the site gives it, else what is visible of it on the screen, or null
+async function getImage({ srcUrl, frameId }, tab) {
+  const { data, screen, place } = await runInPage(tab, frameId, readImage, srcUrl) ?? {}
+  const image = data && await prepareImage(await (await fetch(data)).blob())
+  if (image || !place || frameId || !(await chrome.tabs.get(tab.id)).active) {
+    return image || null
+  }
+  const picture = await createImageBitmap(await (await fetch(await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' }))).blob())
+  const scale = picture.width / screen[0]
+  const [left, top] = [place.left, place.top].map(side => Math.round(Math.max(side, 0) * scale))
+  const [right, bottom] = [place.right, place.bottom].map((side, i) => Math.round(Math.min(side, screen[i]) * scale))
+  const canvas = new OffscreenCanvas(Math.max(right - left, 1), Math.max(bottom - top, 1))
+  canvas.getContext('2d').drawImage(picture, -left, -top)
+  return prepareImage(await canvas.convertToBlob())
+}
+
+async function saveFrom(info, tab) {
+  const kind = info.menuItemId
+  const { selection, linkText, description } = await runInPage(tab, info.frameId, readPage, info.linkUrl) ?? {}
+  const image = kind === 'image' ? await getImage(info, tab).catch(() => null) : null
+  const clip = clipToNote({
+    // An image that can't be had is at least kept as an address
+    selection: kind === 'selection' ? selection?.trim() || info.selectionText : kind === 'image' && !image && /^https?:/.test(info.srcUrl) ? info.srcUrl : '',
+    link: kind === 'link' ? info.linkUrl : '',
+    linkText,
+    page: { title: tab?.title, url: info.pageUrl ?? tab?.url, description: kind === 'page' ? description : '' }
+  })
+  await inTurn(async () => {
     const engine = await notes
     await engine.load()
-    await engine.addNote('text', clipToNote({ selection, link: info.menuItemId === 'link' ? info.linkUrl : '', page }))
-  }).then(() => true, () => false)
+    const id = await saveClip(engine, clip)
+    if (image) {
+      await engine.addImage(id, image)
+    }
+  })
+}
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  const saved = await saveFrom(info, tab).then(() => true, () => false)
   await chrome.action.setBadgeBackgroundColor({ color: saved ? '#444444' : '#a03030' })
   await chrome.action.setBadgeText({ text: saved ? '+1' : '!' })
   setTimeout(() => chrome.action.setBadgeText({ text: '' }), 3000)

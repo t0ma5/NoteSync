@@ -247,3 +247,17 @@ export function mergeText(baseText, textA, textB) {
   }
   return result.join('\n')
 }
+
+// The tags written in a text, as in "call Mika #work". Quotes and code don't count, they are mostly not one's own words,
+// and neither do colors like #a1b2c3.
+export function tagsIn(text) {
+  if (!text.includes('#')) {
+    return []
+  }
+  const own = text.replace(FENCED, '').split('\n').filter(line => !line.trimStart().startsWith('>')).join('\n')
+  return [...own.matchAll(HASHTAG)].map(([, tag]) => tag).filter(tag => !COLOR.test(tag))
+}
+
+const FENCED = /```[\s\S]*?(?:```|$)/g
+const HASHTAG = /(?<![^\s(])#(\p{L}[\p{L}\p{N}_-]*)/gu
+const COLOR = /^(?:(?=.*\d)[0-9a-f]{6}|([a-f])\1{2}(?:\1{3})?)$/i
