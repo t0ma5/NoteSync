@@ -1,0 +1,182 @@
+// Two browsers with the extension, syncing through the Worker on this PC: node tools/extension-check.mjs [folder for pictures]
+// BROWSER = path of Brave or Chrome. Uses throwaway profiles, never your own.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { deriveKeys, makePairingCode, newVaultKey } from '../extension/shared/crypto.js'
+import { startServer } from './local-server.mjs'
+
+const folder = mkdtempSync(join(tmpdir(), 'tomato-check-'))
+const pictures = process.argv[2]
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+setTimeout(() => {
+  console.error('Took too long')
+  process.exit(1)
+}, 100_000).unref()
+
+// The same extension, but allowed to reach this PC without asking: nobody can click on the question here
+const extension = join(folder, 'extension')
+cpSync(join(import.meta.dirname, '../extension'), extension, { recursive: true })
+const manifest = JSON.parse(readFileSync(join(extension, 'manifest.json'), 'utf8'))
+manifest.host_permissions = ['http://localhost/*']
+writeFileSync(join(extension, 'manifest.json'), JSON.stringify(manifest))
+
+async function openBrowser(name) {
+  const args = [`--user-data-dir=${join(folder, name)}`, '--headless=new', '--no-first-run', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging', 'about:blank']
+  const browser = spawn(process.env.BROWSER, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
+  const answers = new Map()
+  const problems = []
+  let count = 0
+  let text = ''
+  browser.stdio[4].on('data', data => {
+    text += data
+    const messages = text.split('\0')
+    text = messages.pop()
+    for (const message of messages.map(JSON.parse)) {
+      answers.get(message.id)?.(message)
+      if (message.method === 'Runtime.exceptionThrown') {
+        problems.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text)
+      }
+    }
+  })
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    answers.set(++count, message => message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result))
+    browser.stdio[3].write(JSON.stringify({ id: count, method, params, sessionId }) + '\0')
+  })
+  const { id } = await send('Extensions.loadUnpacked', { path: extension })
+
+  return {
+    problems,
+    async open(query = '') {
+      const { targetId } = await send('Target.createTarget', { url: `chrome-extension://${id}/app.html${query}`, newWindow: true, width: 420, height: 640 })
+      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+      await send('Runtime.enable', {}, sessionId)
+      const run = async code => {
+        const expression = `(async () => {
+          const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+          const $ = (selector, root = document) => root.querySelector(selector)
+          const button = (name, root = document) => [...root.querySelectorAll('button')].find(b => b.textContent === name || b.title === name || b.ariaLabel === name)
+          const type = (field, value) => { field.value = value; field.dispatchEvent(new Event('input')) }
+          const titles = () => [...document.querySelectorAll('.note h2 button')].map(b => b.textContent).sort()
+          const until = async test => { for (let i = 0; i < 300 && !await test(); i++) await wait(50); if (!await test()) throw new Error('never: ' + test) }
+          ${code}
+        })()`
+        const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId)
+        if (exceptionDetails) {
+          throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+        }
+        return result.value
+      }
+      // Fails while the page is still being loaded
+      for (let tries = 0; !await run('return Boolean(button("Menu")?.firstChild)').catch(() => false); tries++) {
+        assert.ok(tries < 100, 'The page did not open')
+        await wait(100)
+      }
+      return {
+        run,
+        close: () => send('Target.closeTarget', { targetId }),
+        async picture(file) {
+          if (pictures) {
+            const { data } = await send('Page.captureScreenshot', { format: 'png' }, sessionId)
+            writeFileSync(join(pictures, `${file}.png`), Buffer.from(data, 'base64'))
+          }
+        }
+      }
+    },
+    async close() {
+      const closed = new Promise(resolve => browser.on('exit', resolve))
+      send('Browser.close').catch(() => {})
+      await Promise.race([closed, wait(5000)])
+      browser.kill()
+    }
+  }
+}
+
+const vaultKey = newVaultKey()
+const keys = await deriveKeys(vaultKey)
+let server = await startServer(keys, join(folder, 'server'))
+const { port } = await server.ready
+const code = await makePairingCode(`http://localhost:${port}`, vaultKey)
+
+const checklist = JSON.stringify([{ id: 0, title: 'Milk', isDone: false }, { id: 1, title: 'Bread', isDone: true }])
+const old = { path: '', protectionType: -1, protectionHash: '' }
+const backup = JSON.stringify({ notes: [
+  { ...old, title: 'Shopping', type: 'TYPE_CHECKLIST', value: checklist, pinned: 1, sortOrder: 1 },
+  { ...old, title: 'Plan', type: 'TYPE_TEXT', value: 'one\ntwo\nthree', sortOrder: 2 }
+] })
+const importNotes = `
+  const files = new DataTransfer(); files.items.add(new File([${JSON.stringify(backup)}], 'b.json'))
+  $('#file').files = files.files; $('#file').dispatchEvent(new Event('change')); await until(() => titles().length === 2);`
+const connect = `
+  button('Menu').click(); await wait(100); button('Sync').click(); await wait(200)
+  type($('#question input'), ${JSON.stringify(code)}); button('Connect').click()
+  await until(() => $('#snackbar').textContent === 'Connected');`
+const sync = 'await chrome.runtime.sendMessage("sync"); await wait(200);'
+const bodyOf = title => `
+  button(${JSON.stringify(title)}).click(); await wait(50); if (button('Edit')) button('Edit').click(); const body = $('#editor .body');`
+
+const [a, b] = await Promise.all([openBrowser('a'), openBrowser('b')])
+let failed = true
+try {
+  const pageA = await a.open()
+  const pageB = await b.open()
+  await pageA.run(importNotes + 'type($("#search"), "")')
+  assert.equal(await pageA.run(`button('Menu').click(); await wait(100); button('Sync').click(); await wait(200)
+    type($('#question input'), 'TN1.wrong'); button('Connect').click(); await wait(200); const text = $('#question .error').textContent; button('Cancel').click(); return text`), 'This code is not complete.')
+  await pageA.run(connect)
+  await pageB.run(importNotes + connect)
+  assert.deepEqual(await pageB.run('return titles()'), ['Plan', 'Shopping'])
+  await pageA.run(sync)
+  assert.deepEqual(await pageA.run('return titles()'), ['Plan', 'Shopping'])
+  console.log('both connected, the same backup on both gives each note once')
+
+  await pageA.run("button('Menu').click(); await wait(100); button('Sync').click(); await wait(200)")
+  await pageA.picture('sync')
+  await pageA.run("button('Add phone').click(); await until(() => $('.qr'))")
+  await pageA.picture('qr')
+  await pageA.run("button('Close').click()")
+
+  // A toolbar window that closes right after typing: the background script still sends it
+  const popup = await a.open('?popup')
+  await popup.run(bodyOf('Plan') + "type(body, 'one\\ntwo\\nthree, from A')")
+  await popup.close()
+  await wait(3500)
+  assert.match(await pageB.run(sync + bodyOf('Plan') + 'return body.value'), /from A$/)
+  console.log('typed in a window that closed at once: arrives')
+
+  // Open in B, changed in A, and typed on in B
+  await pageA.run(bodyOf('Plan') + "type(body, 'ONE\\ntwo\\nthree, from A')")
+  await wait(3000)
+  await pageB.run("type($('#editor .body'), $('#editor .body').value + '\\nfour'); " + sync)
+  assert.equal(await pageB.run("return $('#editor .body').value"), 'ONE\ntwo\nthree, from A\nfour')
+  await pageA.run(sync)
+  assert.equal(await pageA.run("return $('#editor .body').value"), 'ONE\ntwo\nthree, from A\nfour')
+  console.log('the same note open on both: both changes stay')
+
+  await server.dispose()
+  await pageA.run("button('Back').click(); type($('.add'), 'Eggs'); $('.add').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); await wait(200); " + sync)
+  assert.equal(await pageA.run("return $('#sync-state').textContent"), 'Offline')
+  await pageA.picture('offline')
+  server = await startServer(keys, join(folder, 'server'), Number(port))
+  await pageA.run(sync)
+  assert.equal(await pageA.run("return $('#sync-state').textContent"), '')
+  assert.deepEqual(await pageB.run(sync + "button('Back').click(); await wait(100); return [...document.querySelectorAll('.note .text')].map(e => e.textContent)"), ['Milk', 'Eggs'])
+  console.log('server away and back: shown, and nothing lost')
+
+  await pageB.run("button('Menu').click(); await wait(100); button('Sync').click(); await wait(200); button('Disconnect').click(); await wait(200); button('Disconnect').click(); await wait(500)")
+  assert.deepEqual(await pageB.run('return [titles(), Boolean(button("Menu"))]'), [['Plan', 'Shopping'], true])
+  await pageB.run(connect)
+  assert.deepEqual(await pageB.run(sync + 'return titles()'), ['Plan', 'Shopping'])
+  console.log('disconnected and connected again: nothing twice')
+  assert.deepEqual([...a.problems, ...b.problems], [])
+  failed = false
+} finally {
+  await Promise.all([a.close(), b.close(), server.dispose()])
+  rmSync(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 500 })
+  if (failed) {
+    console.error('Errors in the browsers:', [...a.problems, ...b.problems])
+  }
+}
+process.exit()

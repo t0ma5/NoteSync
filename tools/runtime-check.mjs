@@ -1,38 +1,24 @@
 // Runs the Worker in Cloudflare's own runtime on this PC and syncs two devices through it: node tools/runtime-check.mjs
-// Nothing is sent to Cloudflare. On Windows ARM set MINIFLARE_WORKERD_PATH to the x64 workerd.exe.
+// Nothing is sent to Cloudflare.
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
-import { deriveKeys, newVaultKey, sha256, toHex } from '../extension/shared/crypto.js'
+import { deriveKeys, newVaultKey } from '../extension/shared/crypto.js'
 import { Engine } from '../extension/shared/engine.js'
 import { Clock, getField, newDeviceId } from '../extension/shared/records.js'
 import { contents } from '../test/helpers.js'
+import { startServer } from './local-server.mjs'
 
-const root = join(import.meta.dirname, '..')
 const data = mkdtempSync(join(tmpdir(), 'tomato-sync-'))
 const keys = await deriveKeys(newVaultKey())
-const tokenHash = toHex(await sha256(new TextEncoder().encode(keys.token)))
 let url
 let requests = 0
 
 const post = (body, token = keys.token) => fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) })
 
 const start = async () => {
-  const runtime = new Miniflare(convertV4MiniflareOptions({
-    modulesRoot: root,
-    // The entry point first, then everything it imports
-    modules: ['worker/src/index.js', 'worker/src/handler.js', 'worker/src/store.js', 'extension/shared/crypto.js']
-      .map(file => ({ type: 'ESModule', path: join(root, file) })),
-    compatibilityDate: '2026-12-01',
-    host: '127.0.0.1',
-    // 0 = any free port: a fixed one may belong to another project's server
-    port: 0,
-    durableObjects: { VAULT: { className: 'Vault', useSQLite: true } },
-    resourcePersistencePath: data,
-    bindings: { VAULT_ID: keys.vault, TOKEN_HASH: tokenHash }
-  }))
+  const runtime = await startServer(keys, data)
   url = new URL(`/v1/${keys.vault}/sync`, await runtime.ready)
   return runtime
 }

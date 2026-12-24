@@ -84,7 +84,9 @@ export async function readPairingCode(code) {
     }
     const server = decoder.decode(fromBase64Url(parts[1]))
     const vaultKey = fromBase64Url(parts[2])
-    return vaultKey.length === 32 && new URL(server).protocol === 'https:' ? { server, vaultKey } : null
+    const { protocol, hostname, origin } = new URL(server)
+    // Without https only on this device itself, for testing
+    return vaultKey.length === 32 && (protocol === 'https:' || hostname === 'localhost') ? { server: origin, vaultKey } : null
   } catch {
     return null
   }

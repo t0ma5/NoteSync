@@ -82,6 +82,16 @@ export function openMenu(button, items) {
   menu.querySelector('button').focus()
 }
 
+// Shows content in the box for questions; returns what closes it
+export function showBox(...content) {
+  const dialog = document.getElementById('question')
+  dialog.replaceChildren(...content)
+  if (!dialog.open) {
+    dialog.showModal()
+  }
+  return () => dialog.close()
+}
+
 // Resolves to the typed text (or true without an input), or null when cancelled
 export function ask({ title, text, action, input }) {
   const dialog = document.getElementById('question')

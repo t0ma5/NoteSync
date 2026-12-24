@@ -1,0 +1,154 @@
+// What a window shows about the sync: connect, status, the QR code for the phone
+import { readPairingCode } from '../shared/crypto.js'
+import { ask, h, showBox, showMessage } from './dom.js'
+import { getMeta, tellBackground } from './storage.js'
+
+const EVERY = 60_000
+
+let link
+let status
+let onState
+// Fills the open box again when the status changes
+let redraw = null
+
+async function read() {
+  [link, status] = [await getMeta('link'), await getMeta('status')]
+  onState(!link ? '' : { offline: 'Offline', refused: 'Not synced', unreadable: 'Not synced' }[status?.problem] ?? '')
+  redraw?.()
+}
+
+const syncIfShown = () => link && document.visibilityState === 'visible' && tellBackground('sync')
+
+// Returns a function that tells whether this browser is connected
+export async function startSync(channel, showState) {
+  onState = showState
+  await read()
+  channel.addEventListener('message', event => event.data === 'status' && read())
+  syncIfShown()
+  setInterval(syncIfShown, EVERY)
+  document.addEventListener('visibilitychange', syncIfShown)
+  return () => Boolean(link)
+}
+
+const button = (text, onclick, extra = '') => h('button', { type: 'button', className: `text-button ${extra}`, onclick }, text)
+
+function describe() {
+  const time = status?.time ? new Date(status.time).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : null
+  const last = time ? ` Last synced ${time}.` : ''
+  switch (status?.problem) {
+    case 'offline': return `The server can’t be reached. Changes wait here.${last}`
+    case 'refused': return `The server refused this code.${last}`
+    case 'unreadable': return 'Some notes on the server can’t be read with this code.'
+    default: return time ? `Synced ${time}.` : 'Syncing…'
+  }
+}
+
+export function showSync() {
+  redraw = null
+  if (!link) {
+    showConnect()
+    return
+  }
+  let close
+  const leave = () => {
+    redraw = null
+    close()
+  }
+  const draw = () => {
+    if (redraw && !document.getElementById('question').open) {
+      return
+    }
+    close = showBox(
+      h('h2', {}, 'Sync'),
+      h('p', {}, describe()),
+      h('div', { className: 'actions' },
+        button('Disconnect', async () => {
+          leave()
+          if (await ask({ title: 'Disconnect?', text: 'Your notes stay in this browser, but no longer sync.', action: 'Disconnect' })) {
+            await tellBackground({ link: null })
+          }
+        }),
+        button('Add phone', () => {
+          redraw = null
+          showCode()
+        }),
+        button('Sync now', () => tellBackground('sync')),
+        button('Close', leave, 'primary')))
+  }
+  draw()
+  redraw = draw
+  document.getElementById('question').addEventListener('close', () => { redraw = null }, { once: true })
+}
+
+function showConnect() {
+  const field = h('input', { type: 'text', 'aria-label': 'Pairing code', autocomplete: 'off', spellcheck: false, placeholder: 'TN1.…' })
+  const error = h('p', { className: 'error', role: 'alert', hidden: true })
+  const fail = text => {
+    error.textContent = text
+    error.hidden = false
+  }
+  const close = showBox(h('form', {
+    onsubmit: async event => {
+      event.preventDefault()
+      const code = await readPairingCode(field.value)
+      if (!code) {
+        fail('This code is not complete.')
+        return
+      }
+      if (!await chrome.permissions.request({ origins: [`${code.server}/*`] })) {
+        fail('Without this permission the server can’t be reached.')
+        return
+      }
+      close()
+      await tellBackground({ link: field.value.trim() })
+      await read()
+      showMessage(status?.problem ? describe() : 'Connected')
+    }
+  },
+  h('h2', {}, 'Sync'),
+  h('p', {}, 'Paste the pairing code. Notes that are already here are added to the synced ones.'),
+  field,
+  error,
+  h('div', { className: 'actions' }, button('Cancel', () => close()), h('button', { className: 'text-button primary' }, 'Connect'))))
+}
+
+function loadQrMaker() {
+  return globalThis.qrcode ? Promise.resolve() : new Promise((resolve, reject) => {
+    document.head.append(h('script', { src: 'vendor/qrcode.js', onload: resolve, onerror: reject }))
+  })
+}
+
+async function showCode() {
+  await loadQrMaker()
+  const qr = globalThis.qrcode(0, 'M')
+  qr.addData(link.code)
+  qr.make()
+  const size = qr.getModuleCount()
+  let path = ''
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (qr.isDark(y, x)) {
+        path += `M${x} ${y}h1v1h-1z`
+      }
+    }
+  }
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('class', 'qr')
+  svg.setAttribute('viewBox', `-4 -4 ${size + 8} ${size + 8}`)
+  svg.setAttribute('shape-rendering', 'crispEdges')
+  svg.setAttribute('role', 'img')
+  svg.setAttribute('aria-label', 'QR code with the pairing code')
+  const squares = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  squares.setAttribute('d', path)
+  svg.append(squares)
+  const close = showBox(
+    h('h2', {}, 'Add phone'),
+    h('p', {}, 'In the app: menu, Sync, Scan. Whoever has this code can read your notes.'),
+    svg,
+    h('div', { className: 'actions' },
+      button('Copy code', async () => {
+        await navigator.clipboard.writeText(link.code)
+        showMessage('Copied')
+      }),
+      button('Close', () => close(), 'primary')))
+}

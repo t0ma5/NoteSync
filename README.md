@@ -20,7 +20,10 @@ Notes stay in the browser until sync is set up, so removing the extension delete
 
 ## Runtime check
 
-On Windows ARM the runtime has no version of its own. Get the x64 one with `npm pack @cloudflare/workerd-windows-64@<version of
-node_modules/workerd>`, unpack it and set `MINIFLARE_WORKERD_PATH` to its `workerd.exe`.
+`tools/runtime-check.mjs` syncs two devices through the Worker in Cloudflare's runtime on this PC, and
+`tools/extension-check.mjs` two browsers with the extension (`BROWSER` = path of Brave or Chrome).
+
+On Windows ARM the runtime has no version of its own. In `.tools/workerd`, run
+`npm pack @cloudflare/workerd-windows-64@<version of node_modules/workerd>` and unpack it there.
 
 Still to do: pairing and sync between them, Android widget, deploy of the server.

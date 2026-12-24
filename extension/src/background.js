@@ -1,0 +1,98 @@
+// The only part that talks to the server. The windows send it messages; it starts, syncs, and stops again by itself.
+import { deriveKeys, readPairingCode } from '../shared/crypto.js'
+import { getMeta, openNotes, setMeta } from './storage.js'
+
+const WAIT_AFTER_CHANGE = 2000
+const TIMEOUT = 30_000
+
+class Refused extends Error {}
+
+const notes = openNotes(() => {}, { isBackground: true })
+
+// The link: { code, joined } - joined = the notes that were here before, until the first sync is through
+async function syncOnce() {
+  const link = await getMeta('link')
+  if (!link) {
+    return
+  }
+  const engine = await notes
+  try {
+    const { server, vaultKey } = await readPairingCode(link.code)
+    const { encryptKey, token, vault } = await deriveKeys(vaultKey)
+    engine.encryptKey = encryptKey
+    engine.send = async body => {
+      const response = await fetch(`${server}/v1/${vault}/sync`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+        credentials: 'omit',
+        signal: AbortSignal.timeout(TIMEOUT)
+      })
+      if ([401, 403, 404].includes(response.status)) {
+        throw new Refused()
+      }
+      if (!response.ok) {
+        throw new Error(`Status ${response.status}`)
+      }
+      return response.json()
+    }
+    await engine.load()
+    const { unreadable } = await engine.sync()
+    if (link.joined) {
+      await engine.deleteDoubles(link.joined)
+      await engine.sync()
+      await setMeta('link', { code: link.code })
+    }
+    await setMeta('status', { time: Date.now(), problem: unreadable > 0 ? 'unreadable' : null })
+  } catch (error) {
+    const last = await getMeta('status')
+    await setMeta('status', { time: last?.time ?? null, problem: error instanceof Refused ? 'refused' : 'offline' })
+  }
+  engine.channel.postMessage('status')
+}
+
+// One after the other, never two at once
+let queue = Promise.resolve()
+let waiting = 0
+const inTurn = work => {
+  const result = queue.then(work)
+  queue = result.catch(() => {})
+  return result
+}
+
+function sync() {
+  // One that has not started yet covers everything until then
+  if (waiting === 0) {
+    waiting++
+    return inTurn(() => {
+      waiting--
+      return syncOnce()
+    })
+  }
+  return queue
+}
+
+// code: null disconnects. The notes stay here either way.
+const link = code => inTurn(async () => {
+  const engine = await notes
+  await engine.load()
+  engine.startOver(null)
+  await engine.save(null)
+  await setMeta('status', undefined)
+  await setMeta('link', code === null ? undefined : { code, joined: engine.records('note').map(note => note.id) })
+  await syncOnce()
+  engine.channel.postMessage('status')
+})
+
+let timer
+chrome.runtime.onMessage.addListener((message, sender, answer) => {
+  if (message === 'changed') {
+    clearTimeout(timer)
+    timer = setTimeout(sync, WAIT_AFTER_CHANGE)
+    return false
+  }
+  const work = message === 'sync' ? sync() : link(message.link)
+  work.then(() => answer(true), () => answer(false))
+  // The answer comes later
+  return true
+})

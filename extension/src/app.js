@@ -3,6 +3,7 @@ import { importBackup, makeBackup, needsPassword, openTomatoBackup } from './bac
 import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
 import { renderMarkdown } from './markdown.js'
 import { openNotes } from './storage.js'
+import { showSync, startSync } from './sync.js'
 
 const PINNED_ROWS = 12
 const BIN_DAYS = 30
@@ -616,6 +617,7 @@ function mainMenu() {
       : ['Bin', () => { leaveBin(); showBin = true; refreshNow() }],
     showBin && trashed.length > 0 && ['Empty bin', () => deleteForGood(trashed)],
     null,
+    ['Sync', () => isPopup && !linked() ? openTab('?sync') : showSync()],
     ['Import backup', chooseBackup],
     ['Save backup', saveBackup],
     null,
@@ -657,6 +659,7 @@ async function clearOldBin() {
 }
 
 engine = await openNotes(refresh)
+const linked = await startSync(engine.channel, state => { $('sync-state').textContent = state })
 await clearOldBin()
 $('menu').append(icon('menu'))
 $('new').append(icon('plus'))
@@ -679,7 +682,10 @@ document.addEventListener('keydown', event => {
 })
 refreshNow()
 
-if (location.search === '?import') {
+if (location.search === '?sync') {
+  history.replaceState(null, '', 'app.html')
+  showSync()
+} else if (location.search === '?import') {
   // Browsers only open a file dialog after a click
   history.replaceState(null, '', 'app.html')
   ask({ title: 'Import a backup', text: 'A backup of this app, or one of Tomato Notes.', action: 'Choose file' }).then(yes => yes && chooseBackup())

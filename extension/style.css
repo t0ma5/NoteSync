@@ -90,6 +90,7 @@ header {
 }
 
 #heading { margin: 0; font-size: 13px; font-weight: 600; white-space: nowrap; }
+#sync-state { margin-inline-start: 12px; color: var(--muted); font-size: 10px; letter-spacing: .1em; white-space: nowrap; }
 #search { flex: 1; min-width: 0; margin-inline: 16px 4px; padding: 6px 0; border: 0; background: none; text-align: end; }
 #search:focus { outline: 0; }
 #search::placeholder { color: var(--muted); }
@@ -225,6 +226,10 @@ header {
 #question h2 { margin: 0 0 12px; font-size: 15px; font-weight: 500; }
 #question p { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
 #question input { width: 100%; margin-bottom: 20px; padding: 9px 12px; border: 1px solid var(--line); background: var(--field); }
+
+.qr { display: block; width: 100%; height: auto; margin-bottom: 20px; background: #fff; }
+.qr path { stroke: none; fill: #000; }
+#question .error { color: var(--danger); }
 
 #snackbar { position: fixed; inset: auto auto 20px 50%; translate: -50% 0; margin: 0; max-width: calc(100vw - 32px); padding: 0; border: 0; background: var(--text); color: var(--bg); font-size: 12px; }
 #snackbar:popover-open { display: flex; align-items: center; }

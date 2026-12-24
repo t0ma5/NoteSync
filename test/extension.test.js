@@ -3,7 +3,7 @@ import nodeCrypto from 'node:crypto'
 import { test } from 'node:test'
 import { importBackup, makeBackup, needsPassword, openTomatoBackup } from '../extension/src/backup.js'
 import { parseMarkdown } from '../extension/src/markdown.js'
-import { mergeEntries } from '../extension/shared/engine.js'
+import { mergeCopies } from '../extension/shared/engine.js'
 import { compareOrder, getField, withFields } from '../extension/shared/records.js'
 import { contents, makeDevice, makeServer } from './helpers.js'
 
@@ -58,18 +58,71 @@ test('a backup of this app comes back complete', async () => {
   }
 })
 
-test('two tabs with different copies lose nothing', async () => {
-  const device = makeDevice(await makeServer())
-  const record = await device.create('item', { text: 'a', done: false })
-  const entry = { record, seq: 3, dirty: false, base: null }
-  const one = { ...entry, record: withFields(record, { text: 'b' }, device.clock), dirty: true }
-  const two = { ...entry, record: withFields(record, { done: true }, device.clock), dirty: true }
-  const merged = mergeEntries(one, two)
-  assert.deepEqual([getField(merged.record, 'text'), getField(merged.record, 'done'), merged.dirty], ['b', true, true])
-  // One tab synced meanwhile: its number counts, but the other tab's change still has to be sent
-  const synced = mergeEntries(two, { ...entry, seq: 9 })
-  assert.deepEqual([synced.seq, synced.dirty, getField(synced.record, 'done')], [9, true, true])
-  assert.equal(mergeEntries(entry, { ...entry, seq: 9 }).dirty, false)
+test('two windows with different copies lose nothing', async () => {
+  const { clock } = makeDevice(await makeServer())
+  const make = body => withFields({ id: '0123456789abcdefghij', kind: 'note', f: {} }, { title: 'a', body }, clock)
+  const start = make('one\ntwo\nthree')
+  const seen = start.f.body
+  const merge = (mine, stored) => mergeCopies(mine, stored, seen, clock)
+  const typed = withFields(start, { body: 'one\ntwo\nthree!' }, clock)
+  const other = withFields(start, { title: 'b', body: 'ONE\ntwo\nthree' }, clock)
+
+  // Only one of them changed the text
+  assert.deepEqual(merge(typed, start), { record: typed, copy: null })
+  assert.equal(getField(merge(start, other).record, 'body'), 'ONE\ntwo\nthree')
+  // Both did, on different lines
+  const both = merge(typed, other)
+  assert.deepEqual([getField(both.record, 'title'), getField(both.record, 'body'), both.copy], ['b', 'ONE\ntwo\nthree!', null])
+  // Both did, on the same line: the later one stays, the other becomes a note of its own
+  const same = merge(typed, withFields(start, { body: 'one\ntwo\n3' }, clock))
+  assert.equal(getField(same.record, 'body'), 'one\ntwo\n3')
+  assert.deepEqual([getField(same.copy, 'body'), getField(same.copy, 'conflictOf')], ['one\ntwo\nthree!', start.id])
+})
+
+test('the same backup imported on both devices gives each note once', async () => {
+  const server = await makeServer()
+  const [pc, phone] = [makeDevice(server), makeDevice(server)]
+  await importBackup(pc, TOMATO)
+  await pc.sync()
+  await importBackup(phone, TOMATO)
+  const cups = phone.records('note').find(note => getField(note, 'title') === 'Cups')
+  await phone.update(cups.id, { title: 'My cups' })
+  const joined = phone.records('note').map(note => note.id)
+  await phone.sync()
+  await phone.deleteDoubles(joined)
+  await phone.sync()
+  await pc.sync()
+  assert.deepEqual(contents(pc), contents(phone))
+  assert.deepEqual(pc.records('note').map(note => getField(note, 'title')).sort(), ['Broken', 'Cups', 'My cups', 'Second', 'Shopping'])
+})
+
+test('after a reset of the server an older text makes no second note', async () => {
+  const server = await makeServer()
+  const [pc, phone] = [makeDevice(server), makeDevice(server)]
+  const { id } = await pc.create('note', { type: 'text', title: 't', body: 'old' })
+  await pc.sync()
+  await phone.sync()
+  await pc.update(id, { body: 'new' })
+  server.reset()
+  await pc.sync()
+  await phone.sync()
+  await pc.sync()
+  assert.deepEqual(contents(phone), contents(pc))
+  assert.deepEqual(pc.records('note').map(note => getField(note, 'body')), ['new'])
+})
+
+test('connecting to another server sends everything there', async () => {
+  const [first, second] = [await makeServer(), await makeServer()]
+  const device = makeDevice(first)
+  await importBackup(device, TOMATO)
+  await device.sync()
+  device.startOver(null)
+  device.encryptKey = second.keys.encryptKey
+  device.send = body => second.send(body)
+  await device.sync()
+  const other = makeDevice(second)
+  await other.sync()
+  assert.deepEqual(contents(other), contents(device))
 })
 
 test('deleting takes the rows along, and nothing deleted can be changed again', async () => {

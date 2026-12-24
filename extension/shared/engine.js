@@ -2,7 +2,7 @@
 // answer or throws, and `save(ids)`, which writes those entries away (null = all). Everything works without a
 // connection; sync() catches up.
 import { decryptRecord, encryptRecord } from './crypto.js'
-import { getField, isGone, mergeRecords, mergeText, newId, sameRecord, stampDevice, withFields } from './records.js'
+import { compareOrder, getField, isGone, mergeRecords, mergeText, newId, sameRecord, stampDevice, withFields } from './records.js'
 
 const MAX_PUSH = 100
 const MAX_PUSH_CHARS = 1_500_000
@@ -10,11 +10,24 @@ const MAX_ROUNDS = 200
 
 export const emptyState = () => ({ epoch: null, cursor: 0, entries: {} })
 
-// The same entry from two places on one device, such as two open tabs
-export function mergeEntries(a, b) {
-  const newer = a.seq >= b.seq ? a : b
-  const record = mergeRecords(a.record, b.record)
-  return { ...newer, record, dirty: a.seq === b.seq ? a.dirty || b.dirty : newer.dirty || !sameRecord(record, newer.record) }
+// The version of a note that lost, as a note of its own
+function secondVersion(noteId, loser, clock) {
+  const values = Object.fromEntries(Object.entries(loser.f).map(([name, [value]]) => [name, value]))
+  return withFields({ id: newId(), kind: 'note', f: {} }, { ...values, conflictOf: noteId }, clock)
+}
+
+// The same record from two places on one device: an open window, and what is stored. seen = the stored body this
+// place read last. Returns the merged record, and a second one when a text had to be kept twice.
+export function mergeCopies(mine, stored, seen, clock) {
+  const record = mergeRecords(mine, stored)
+  const [a, b] = [mine.f.body, stored.f.body]
+  if (isGone(record) || !a || !b || a[0] === b[0] || a[1] === seen?.[1] || b[1] === seen?.[1]) {
+    return { record, copy: null }
+  }
+  const text = mergeText(seen?.[0] ?? '', a[0], b[0])
+  return text === null
+    ? { record, copy: secondVersion(record.id, record.f.body[1] === a[1] ? stored : mine, clock) }
+    : { record: withFields(record, { body: text }, clock), copy: null }
 }
 
 // An entry: record, seq (the server's number of the version it is built on, 0 = never sent), dirty (has unsent changes)
@@ -92,6 +105,24 @@ export class Engine {
     await this.updateAll([...items.map(item => item.id), id], { gone: true })
   }
 
+  // Both devices may have imported the same backup before they were connected. Of notes that are exactly the same, the
+  // ones in noteIds go when there is another one.
+  async deleteDoubles(noteIds) {
+    const rows = Map.groupBy(this.records('item').sort(compareOrder), item => getField(item, 'note'))
+    const looks = note => JSON.stringify([
+      ...['type', 'title', 'body'].map(name => getField(note, name) ?? ''),
+      ...(rows.get(note.id) ?? []).map(row => ['text', 'done', 'count'].map(name => getField(row, name) ?? null))
+    ])
+    const notes = this.records('note').filter(note => !getField(note, 'trashed'))
+    const mine = new Set(noteIds)
+    const others = new Set(notes.filter(note => !mine.has(note.id)).map(looks))
+    for (const note of notes) {
+      if (mine.has(note.id) && others.has(looks(note))) {
+        await this.delete(note.id)
+      }
+    }
+  }
+
   // Calls during a running sync wait for that one
   sync() {
     this.running ??= this.#syncAll().finally(() => { this.running = null })
@@ -109,7 +140,7 @@ export class Engine {
       })
 
       if (answer.epoch !== this.state.epoch) {
-        this.#startOver(answer.epoch)
+        this.startOver(answer.epoch)
         await this.save(null)
         continue
       }
@@ -174,8 +205,9 @@ export class Engine {
     return pushed
   }
 
-  // The server has a new, empty database: everything here counts as unsent
-  #startOver(epoch) {
+  // For another server, or one with a new, empty database: everything here counts as unsent. The base of the texts stays:
+  // it still tells which ones were not changed here.
+  startOver(epoch) {
     this.state.epoch = epoch
     this.state.cursor = 0
     for (const entry of Object.values(this.state.entries)) {
@@ -202,7 +234,9 @@ export class Engine {
       if (text !== null) {
         merged = withFields(merged, { body: text }, this.clock)
       } else {
-        copy = this.#keepSecondVersion(entry.record, remote, merged)
+        const second = secondVersion(remote.id, merged.f.body[1] === mine[1] ? remote : entry.record, this.clock)
+        this.state.entries[second.id] = { record: second, seq: 0, dirty: true, base: null }
+        copy = second.id
       }
     }
     entry.record = merged
@@ -217,13 +251,5 @@ export class Engine {
       mine[1] !== entry.base?.[1] && theirs[1] !== entry.base?.[1] &&
       // My own earlier version, stored although its answer never arrived
       stampDevice(mine[1]) !== stampDevice(theirs[1])
-  }
-
-  #keepSecondVersion(local, remote, merged) {
-    const loser = merged.f.body[1] === local.f.body[1] ? remote : local
-    const values = Object.fromEntries(Object.entries(loser.f).map(([name, [value]]) => [name, value]))
-    const copy = withFields({ id: newId(), kind: 'note', f: {} }, { ...values, conflictOf: local.id }, this.clock)
-    this.state.entries[copy.id] = { record: copy, seq: 0, dirty: true, base: null }
-    return copy.id
   }
 }
