@@ -34,6 +34,7 @@ Unknown fields and kinds are kept and sent on unchanged, so an older app can't d
 |---|---|
 | `note` | `type` (`text`, `checklist`, `counter`), `title`, `body` (Markdown, text notes only), `tags` (list), `pinned`, `order`, `created`, `trashed` (time in ms, 0 = not in the bin), `readOnly`, `remind` (time in ms of a reminder, 0 = none), `conflictOf` (id of the note this is a second version of) |
 | `item` | `note` (id of its note), `text`, `done`, `count`, `order`, `created` |
+| `image` | `note` (id of its note), `type` (such as `image/webp`), `width`, `height`, `size` (bytes), `order`, `created` |
 | `share` | `key` (key of a shared note, base64url, empty = left), and the person's own `pinned`, `order`, `tags`, `trashed`, `readOnly`, `remind` for it; `was` (id the note had before it was shared) |
 | any | `gone` (`true` = deleted for good; every other field is dropped) |
 
@@ -48,11 +49,11 @@ its own. Its code is like a pairing code, but starts with `TNS1`.
   the first 20 characters of the shared vault's id: whoever joins twice, or on two devices, joins once.
 - `pinned`, `order`, `tags`, `trashed`, `readOnly` and `remind` of the note are not in the shared vault. Each person has them in
   their `share` record.
-- Sharing moves a note: the note and its rows get new ids in the shared vault, the old ones become `gone`.
+- Sharing moves a note: the note, its rows and images get new ids in the shared vault, the old ones become `gone`.
 - Deleting a shared note empties `key` in the own `share` record, and the devices forget the note. The others keep it.
 - When both sides changed the same lines of a text, the version that loses becomes a note in the own vault of whoever
   finds out.
-- Of a shared vault, only `note` and `item` records count, and never one with the id of a record from another vault.
+- Of a shared vault, only `note`, `item` and `image` records count, and never one with the id of a record from another vault.
 
 ## Stamps
 
@@ -107,6 +108,29 @@ The server knows the admin from its secret `ADMINS`, `{"<vault>": "<SHA-256 of t
 
 Whoever is added can sync at once, whoever is removed is refused within a minute. Their records stay on the server. The
 admin's devices keep a record of kind `person` for each: `name`, `key` (base64url) and `created`. Backups leave those out.
+
+## Images
+
+The file of an image is not in its record. It is sent on its own, once, and never changes: `iv | ciphertext | tag` with the key
+of the vault its record is in, additional data `image|<id>`.
+
+`PUT` and `GET /v1/<vault>/image/<id>` with the same `Authorization`, at most 1,900,000 bytes. For one in a shared vault there
+is also `Share: <shared vault>.<its token>`. `404`: not there (yet). A push of an image that is `gone` has `"drop": true`, and
+the server deletes the file.
+
+A device sends its files before the records, at most 6 files in one sync, and gets the ones it is missing after it. With a
+new `epoch` it sends all files again.
+
+## Backup files
+
+Text with one line for each part, so a device never has to hold all of it:
+
+1. `{"format":"notesync","version":1,"encrypted":true}`
+2. all records as a JSON list; those of shared notes also have `space`, the id of their `share` record
+3. and on: one image each, its id (20 bytes) followed by the file
+
+From line 2 on in base64. When `encrypted`, each is `iv | ciphertext | tag` with the `encrypt` key of the pairing code, additional
+data `backup|<number of the line>`.
 
 `epoch` identifies the server's database. If it differs from the one the device knows, nothing was stored: the database is a new
 one, and the device sends everything again.

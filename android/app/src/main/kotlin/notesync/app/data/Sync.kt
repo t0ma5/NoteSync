@@ -209,7 +209,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         isLinked = false
     }
 
-    suspend fun sync() = turn.withLock {
+    suspend fun sync(): Unit = turn.withLock {
         val pairing = pairing() ?: return@withLock
         val result = Result()
         val problem = try {

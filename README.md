@@ -28,11 +28,12 @@ Extension  ──┘                               └─ one object with the li
 
 - **Worker** (`worker/src/handler.js`): checks every request before anything is read or stored. Strangers are refused.
 - **Storage** (`worker/src/store.js`): Durable Objects, each with a SQLite database of its own. No D1, KV or R2. A record
-  is a number, an id and encrypted data; the server can't read the notes, because the key is only in the pairing code.
+  is a number, an id and encrypted data, and images are encrypted files next to them; the server can't read the notes, because the key is only in the pairing code.
 - **Syncing**: a device sends its changes and gets what is new since its last visit, all in one request. It does so when
   it is opened, 2 seconds after a change, and every minute while it is on screen. Merging happens on the devices, so they
   work without the server too.
-- **Cost**: fits the free plan. A sync is one Worker request plus one for each object it needs.
+- **Cost**: fits the free plan. A sync is one Worker request plus one for each object it needs. An image is one request to
+  send, and one for each device that gets it. The free plan stores 5 GB, thousands of images.
 - **Firewall**: a rule on the domain should block every path that doesn't start with `/v1/`. Scanners then don't use up
   Worker requests: `(http.host eq "<address>" and not starts_with(http.request.uri.path, "/v1/"))` → Block.
 
@@ -69,6 +70,12 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
 
 ## Extras
 
+- **Images:** paste a screenshot into a note in the browser (Ctrl+V), drop a file, or choose Add image in the menu. Without
+  an open note it makes a new one. In Android: note menu → Add image or Paste image, or share it from another app. Large
+  ones are made smaller first (2000 pixels, about 1.5 MB at most), so this is not a place for original photos. They show
+  above the text, are encrypted like notes, and are kept on every device.
+- **Backups** are encrypted with the pairing code: Import opens them on a device with the same code, and otherwise asks
+  for it. Without that code nobody can open them. Before sync is set up there is no code, and backups are not encrypted.
 - **Share to NoteSync:** in Android, share text or a link from any app to NoteSync and choose a note, or a new one. In the
   browser, right-click a marked text, a link or a page → Save to NoteSync.
 - **Reminders:** note menu → Remind me. A due one stays on top of the list until it is done. They only show while the
@@ -76,8 +83,7 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
 - **Older versions:** note menu → Older versions. One is kept when a note is changed again after 10 minutes, or when a
   lot is deleted at once; up to 20 for each note. Every device keeps its own, they are not synced.
 - **Weekly backup:** a file in the folder for downloads, under `NoteSync`. It can be turned off in the menu. It runs
-  when the notes are opened, and needs Android 10 or later on the phone. The file is not encrypted, and older files are
-  not deleted.
+  when the notes are opened, and needs Android 10 or later on the phone. Older files are not deleted.
 
 ## Android widget
 
