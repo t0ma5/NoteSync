@@ -3,7 +3,6 @@ package tomato.notes.sync
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.inspector.WindowInspector
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -15,12 +14,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.text.AnnotatedString
 import java.io.File
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -159,30 +158,36 @@ class ScreensTest {
         assertTrue(notes.list().single { it.text("title") == "Trip to Tampere" }.text("body").contains("New "))
     }
 
+    // The pairing window is only looked at: with a text field in a dialog, also one without any code of this app, the
+    // imitated Android never comes to rest. Reading codes and connecting are in SyncTest.
     @Test
-    fun `connecting with a code`() {
+    fun `the pairing window`() {
         fill()
         rule.onNodeWithContentDescription("Menu").performClick()
+        rule.mainClock.autoAdvance = false
         rule.onNodeWithText("Sync").performClick()
-        // Without giving the field the focus: in a dialog the imitated Android then never comes to rest
-        fun type(text: String) = rule.onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(text)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.onNodeWithText("SCAN").assertIsDisplayed()
         rule.onNodeWithContentDescription("Pairing code").assertIsDisplayed()
-        type("TN1.wrong")
-        rule.onNodeWithText("CONNECT").performClick()
-        rule.onNodeWithText("This code is not complete").assertIsDisplayed()
         picture("sync-connect")
-        // Nothing listens there, so this phone is offline
-        type(makeCode("http://localhost:9"))
-        rule.onNodeWithText("CONNECT").performClick()
+    }
+
+    @Test
+    fun `the sync window without a connection`() {
+        fill()
+        // Nothing listens there
+        rule.runOnIdle { MainScope().launch { app.sync!!.connect(makeCode("http://localhost:9")) } }
         rule.waitUntil(10_000) { app.sync!!.status.problem == Problem.OFFLINE }
         rule.onNodeWithText("OFFLINE").assertIsDisplayed()
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Sync").performClick()
+        rule.onNodeWithText("The server can’t be reached. Changes wait here.").assertIsDisplayed()
         picture("sync-offline")
         rule.onNodeWithText("DISCONNECT").performClick()
         rule.onNodeWithText("Disconnect?").assertIsDisplayed()
         rule.onNodeWithText("DISCONNECT").performClick()
         rule.waitUntil { !app.sync!!.isLinked }
+        rule.onNodeWithText("OFFLINE").assertDoesNotExist()
         assertEquals(6, notes.list().size)
         assertEquals(null, app.code)
     }
