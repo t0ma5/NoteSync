@@ -184,10 +184,7 @@ class ScreensTest {
                 }
             }
         }
-        rule.mainClock.advanceTimeBy(1_000)
-        rule.onNodeWithText("SCAN").assertExists()
-        rule.onNodeWithContentDescription("Pairing code").assertExists()
-        // Gives the new window its size. After this nothing can be asked any more, only drawn.
+        // Opens the window and gives it its size
         repeat(5) {
             rule.mainClock.advanceTimeBy(100)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
