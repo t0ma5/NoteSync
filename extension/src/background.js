@@ -2,11 +2,14 @@
 import { deriveKeys, PAIRING, readCode } from '../shared/crypto.js'
 import { syncWithImages } from '../shared/images.js'
 import { clipToNote, saveClip } from './clip.js'
+import { readImage, readPage } from './page.js'
 import { prepareImage } from './prepare.js'
 import { getMeta, openNotes, setMeta } from './storage.js'
 
 const WAIT_AFTER_CHANGE = 2000
 const TIMEOUT = 30_000
+// 2 MB over a slow connection
+const IMAGE_TIMEOUT = 120_000
 const WAIT_FOR_IMAGES = 10_000
 
 class Refused extends Error {}
@@ -24,7 +27,7 @@ async function open(link) {
     headers: { Authorization: `Bearer ${token}`, ...headers },
     body,
     credentials: 'omit',
-    signal: AbortSignal.timeout(TIMEOUT)
+    signal: AbortSignal.timeout(path === 'sync' ? TIMEOUT : IMAGE_TIMEOUT)
   })
   engine.requestImage = async (method, id, share, bytes) => {
     const response = await request(`image/${id}`, method, bytes, share ? { Share: `${share.vault}.${share.token}` } : {})
@@ -41,6 +44,10 @@ async function open(link) {
     return response.json()
   }
   await engine.load()
+  if (engine.imageFailures.size === 0) {
+    // The browser stops this script when there is nothing to do, and then it has forgotten them
+    engine.imageFailures = new Map(await getMeta('imageFailures') ?? [])
+  }
   return engine
 }
 
@@ -60,6 +67,8 @@ async function syncOnce() {
       result = await syncAll()
       await setMeta('link', { code: link.code })
     }
+    await engine.emptyOldBin()
+    await setMeta('imageFailures', engine.imageFailures.size > 0 ? [...engine.imageFailures] : undefined)
     if (result.imagesLeft) {
       setTimeout(sync, WAIT_FOR_IMAGES)
     }
@@ -88,8 +97,10 @@ const changePeople = work => inTurn(async () => {
 // One after the other, never two at once
 let queue = Promise.resolve()
 let waiting = 0
+let running = 0
 const inTurn = work => {
-  const result = queue.then(work)
+  running++
+  const result = queue.then(work).finally(() => { running-- })
   queue = result.catch(() => {})
   return result
 }
@@ -111,6 +122,8 @@ const link = code => inTurn(async () => {
   const engine = await notes
   await engine.load()
   engine.startOver(null)
+  engine.imageFailures.clear()
+  await setMeta('imageFailures', undefined)
   await engine.save(null)
   await setMeta('status', undefined)
   await setMeta('link', code === null ? undefined : { code, joined: engine.records('note').map(note => note.id) })
@@ -132,37 +145,6 @@ chrome.runtime.onInstalled.addListener(() => {
     }
   })
 })
-
-// These two run in the page
-
-function readPage(address) {
-  const link = address && [...document.links].find(({ href }) => href === address)
-  return {
-    // The menu only gives the text without its line breaks
-    selection: getSelection().toString(),
-    linkText: link?.innerText ?? '',
-    description: document.querySelector('meta[name="description"], meta[property="og:description"]')?.content ?? ''
-  }
-}
-
-async function readImage(address) {
-  let data = null
-  try {
-    const response = await fetch(address)
-    const blob = await response.blob()
-    data = !response.ok || blob.size > 20_000_000 ? null : await new Promise(resolve => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(reader.result)
-      reader.onerror = () => resolve(null)
-      reader.readAsDataURL(blob)
-    })
-  } catch {
-    // Many sites keep their images on another server, which only lets the page show them
-  }
-  const shown = [...document.images].filter(({ currentSrc, src }) => currentSrc === address || src === address).map(image => image.getBoundingClientRect())
-    .find(({ top, left, bottom, right }) => bottom > 0 && right > 0 && top < innerHeight && left < innerWidth)
-  return { data, screen: [innerWidth, innerHeight], place: shown && { left: shown.left, top: shown.top, right: shown.right, bottom: shown.bottom } }
-}
 
 // Resolves to null where it is not allowed, for example in a PDF or in the settings of the browser
 async function runInPage(tab, frameId, func, arg) {
@@ -201,14 +183,22 @@ async function saveFrom(info, tab) {
     linkText,
     page: { title: tab?.title, url: info.pageUrl ?? tab?.url, description: kind === 'page' ? description : '' }
   })
-  await inTurn(async () => {
-    const engine = await notes
-    await engine.load()
+  const engine = await notes
+  const save = async () => {
     const id = await saveClip(engine, clip)
     if (image) {
       await engine.addImage(id, image)
     }
-  })
+  }
+  if (running > 0) {
+    // A sync can take minutes with many images. It has read the notes just now, and edits may come in between.
+    await save()
+  } else {
+    await inTurn(async () => {
+      await engine.load()
+      await save()
+    })
+  }
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {

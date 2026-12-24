@@ -125,7 +125,7 @@ header {
 .row .count { min-width: 2.5ch; padding-top: 3px; text-align: center; font-variant-numeric: tabular-nums; }
 .row.done textarea { color: var(--muted); text-decoration: line-through; }
 
-.row input[type="checkbox"] {
+:is(.row, .task) input[type="checkbox"] {
   appearance: none;
   display: grid;
   place-items: center;
@@ -137,9 +137,9 @@ header {
   cursor: pointer;
 }
 
-.row input[type="checkbox"]:hover { border-color: var(--text); }
-.row input[type="checkbox"]:checked { border-color: var(--line); }
-.row input[type="checkbox"]:checked::before { content: ""; width: 8px; height: 8px; background: var(--muted); }
+:is(.row, .task) input[type="checkbox"]:hover { border-color: var(--text); }
+:is(.row, .task) input[type="checkbox"]:checked { border-color: var(--line); }
+:is(.row, .task) input[type="checkbox"]:checked::before { content: ""; width: 8px; height: 8px; background: var(--muted); }
 
 .add { display: block; width: 100%; padding: 4px 0; border: 0; background: none; resize: none; field-sizing: content; }
 .add::placeholder { color: var(--muted); }
@@ -205,7 +205,8 @@ header {
 .markdown ul, .markdown ol { padding-inline-start: 1.4em; }
 .markdown li > ul, .markdown li > ol { margin: 0; }
 .markdown .task { list-style: none; margin-inline-start: -1.4em; }
-.markdown .task input { margin: 0 .5em 0 0; vertical-align: -1px; accent-color: var(--muted); }
+.markdown .task input[type="checkbox"] { margin: 0 .5em 0 0; vertical-align: -1px; display: inline-grid; width: 14px; height: 14px; }
+.markdown .task input:disabled { cursor: default; }
 .markdown a { text-underline-offset: 3px; color: inherit; }
 .markdown code { padding: .1em .3em; background: var(--field); font: .92em ui-monospace, Consolas, monospace; }
 .markdown pre { padding: 10px 12px; background: var(--field); overflow-x: auto; }

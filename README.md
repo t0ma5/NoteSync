@@ -84,7 +84,8 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
 - **Saving from the web:** in the browser, right-click a marked text, a link, an image or a page → Save to NoteSync.
   Everything from one page goes into one note, with its address and the tag `saved`, so the filter shows all of it. In
   Android, share text, a link or an image from any app to NoteSync and choose a note, or a new one. Nothing is read from
-  a page before you choose Save there.
+  a page before you choose Save there. Marked text keeps its links, headings and lists. On the phone, marked text can also
+  be saved from the menu that Android shows for it → NoteSync.
 - **Tags:** write `#work` anywhere in a note, or use the field for tags under it. The filter above the list shows them.
   Tags in quotes and code don't count.
 - **Shortcuts** (Android): long press on the app icon → New note, New checklist or Search.
@@ -100,6 +101,8 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
   background. Widgets still show their note.
 - **Older versions:** note menu → Older versions. One is kept when a note is changed again after 10 minutes, or when a
   lot is deleted at once; up to 20 for each note. Every device keeps its own, they are not synced.
+- **Export as Markdown:** a zip with one file for each note, and the images, to be read without this app. It is not
+  encrypted.
 - **Weekly backup:** a file in the folder for downloads, under `NoteSync`. It can be turned off in the menu. It runs
   when the notes are opened, and needs Android 10 or later on the phone. Older files are not deleted.
 

@@ -269,3 +269,16 @@ fun tagsIn(text: String): List<String> {
 private val FENCED = Regex("""```[\s\S]*?(?:```|$)""")
 private val HASHTAG = Regex("""(?<![^\s(])#(\p{L}[\p{L}\p{N}_-]*)""")
 private val COLOR = Regex("""(?=.*\d)[0-9a-f]{6}|([a-f])\1{2}(?:\1{3})?""", RegexOption.IGNORE_CASE)
+
+// The rows in a text with one on each line, and whether each is done. Several lines are a list from somewhere else: its
+// marks are not part of the rows, and what is ticked there stays ticked.
+fun rowsIn(text: String): List<Pair<String, Boolean>> {
+    val lines = text.split(LINE_END).map { it.trim() }.filter { it.isNotEmpty() }
+    return lines.map { line ->
+        val match = if (lines.size > 1) ROW.find(line) else null
+        if (match == null) line to false else match.groupValues[2] to (match.groupValues[1].isNotBlank())
+    }
+}
+
+private val LINE_END = Regex("""\r\n|[\r\n\u0085\u2028\u2029]""")
+private val ROW = Regex("""^(?:(?:[-*+•]|\d{1,3}[.)])\s+)?(?:\[([ xX])\]\s+)?(.*)$""")

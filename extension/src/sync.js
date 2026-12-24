@@ -84,6 +84,12 @@ export function showSync() {
 }
 
 function showConnect() {
+  if (document.documentElement.classList.contains('popup')) {
+    // The browser's question about the server would close the toolbar window
+    window.open('app.html?sync')
+    window.close()
+    return
+  }
   const field = h('input', { type: 'text', 'aria-label': 'Pairing code', autocomplete: 'off', spellcheck: false, placeholder: 'TN1.…' })
   const error = h('p', { className: 'error', role: 'alert', hidden: true })
   const tell = (text, isError = false) => {

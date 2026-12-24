@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import notesync.app.data.Backup
 import notesync.app.data.Clock
 import notesync.app.data.Database
+import notesync.app.data.Keys
 import notesync.app.data.LinkStore
 import notesync.app.data.Notes
 import notesync.app.data.Problem
@@ -84,6 +85,7 @@ class NotesApp : Application(), LinkStore {
 
     private var weeklyState by mutableStateOf<Boolean?>(null)
     private var backupFailed = false
+    private var isBackingUp = false
 
     var weeklyBackup: Boolean
         get() = canSaveToDownloads && (weeklyState ?: settings.getBoolean("weeklyBackup", true))
@@ -93,17 +95,24 @@ class NotesApp : Application(), LinkStore {
         }
 
     // Once a minute while the app is open
-    suspend fun tick() {
+    fun tick() {
         now = System.currentTimeMillis()
         val notes = notes ?: return
         val isDue = now - settings.getLong("lastBackup", 0) >= BACKUP_EVERY
-        if (!canSaveToDownloads || !weeklyBackup || !isDue || backupFailed || notes.records("note").isEmpty()) {
+        if (!canSaveToDownloads || !weeklyBackup || !isDue || backupFailed || isBackingUp || notes.records("note").isEmpty()) {
             return
         }
-        val backup = Backup(notes)
-        val keys = sync?.backupKeys()
+        isBackingUp = true
+        // Goes on when the app is left in the middle of it
+        scope.launch {
+            writeWeekly(Backup(notes), sync?.backupKeys())
+            isBackingUp = false
+        }
+    }
+
+    private suspend fun writeWeekly(backup: Backup, keys: Keys?) {
         if (withContext(Dispatchers.IO) { saveToDownloads(this@NotesApp, "notesync-${LocalDate.now()}.notesync", BACKUP_TYPE) { out -> out.buffered().use { backup.write(it, keys) } } }) {
-            settings.edit().putLong("lastBackup", now).apply()
+            settings.edit().putLong("lastBackup", System.currentTimeMillis()).apply()
         } else {
             // Not again before the next start
             backupFailed = true
@@ -148,6 +157,9 @@ class NotesApp : Application(), LinkStore {
                         delay(WIDGET_DELAY)
                         showWidgets(this@NotesApp, loaded)
                     }
+                }
+                if (code == null) {
+                    loaded.emptyOldBin()
                 }
                 notes = loaded
                 ready.complete(Unit)

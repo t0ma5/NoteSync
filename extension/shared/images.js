@@ -4,13 +4,16 @@
 // files: where this device keeps them, see storage.js. request(method, id, share, bytes) talks to the server and resolves
 // to { status, bytes }; share = { vault, token } of a shared note.
 import { decryptBytes, encryptBytes } from './crypto.js'
-import { isGone } from './records.js'
+import { getField, isGone } from './records.js'
 
 // In one go. The rest follows a little later, so a new device with many images is not stopped by the firewall.
 const AT_ONCE = 6
 // An image that can't be sent or got now waits before its next try, longer each time
 const FIRST_WAIT = 20_000
 const LONGEST_WAIT = 60 * 60_000
+
+// What it is called when it is saved as a file. The type comes from others, so it could be anything.
+export const imageEnding = image => /^image\/(png|jpeg|webp|gif)$/.exec(getField(image, 'type') ?? '')?.[1] ?? 'bin'
 
 const nameOf = id => `image|${id}`
 
@@ -62,8 +65,9 @@ export async function syncWithImages(engine, files, request) {
         continue
       }
       left--
-      const status = await work(engine, files, request, id)
-      isStopped = status >= 429
+      // 0: no connection, or too slow for this one. The notes must not wait for it.
+      const status = await work(engine, files, request, id).catch(() => 0)
+      isStopped = status === 0 || status >= 429
       if (status === 200) {
         engine.imageFailures.delete(id)
       } else {
@@ -77,7 +81,6 @@ export async function syncWithImages(engine, files, request) {
   const isConnected = ({ space }) => Boolean((space ? engine.state.shares[space] : engine.state)?.epoch)
   // Files first, so the others find them as soon as they hear about the image
   await run(upload, (await unsent()).filter(id => isConnected(engine.state.entries[id])))
-  engine.restarted.clear()
   const result = await engine.sync()
   await cleanImages(engine, files)
 
@@ -85,9 +88,17 @@ export async function syncWithImages(engine, files, request) {
   const known = new Set(await files.ids())
   const images = engine.records('image').map(image => image.id)
   for (const id of images) {
-    if (known.has(id) && engine.restarted.has(engine.state.entries[id].space ?? '')) {
+    if (known.has(id) && engine.state.restarted.includes(engine.state.entries[id].space ?? '')) {
       await files.markUnsent(id)
     }
+  }
+  if (engine.state.restarted.length > 0) {
+    if (result.admin && engine.state.restarted.includes('')) {
+      await engine.sendPeople()
+    }
+    // Only now, so that it is done after all when this was cut off
+    engine.state.restarted = []
+    await engine.save([])
   }
   await run(upload, await unsent())
   await run(download, images.filter(id => !known.has(id)))

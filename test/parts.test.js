@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { decryptRecord, deriveKeys, encryptRecord, makeCode, newVaultKey, PAIRING, readCode, SHARING, toHex } from '../extension/shared/crypto.js'
-import { Clock, mergeText, newId, orderBetween, tagsIn } from '../extension/shared/records.js'
+import { Clock, mergeText, newId, orderBetween, rowsIn, tagsIn } from '../extension/shared/records.js'
 import { makeServer } from './helpers.js'
 
 test('a record opens only with its key and its id, and not when changed', async () => {
   const { encryptKey } = await deriveKeys(newVaultKey())
   const other = await deriveKeys(newVaultKey())
-  const record = { id: newId(), kind: 'note', f: { title: ['Caf\u00e9 \u{1F345}', 's'] } }
+  const record = { id: newId(), kind: 'note', f: { title: ['Caf\u00e9 \u{1F345}', '0123456789abcdefghijk'] } }
   const data = await encryptRecord(encryptKey, record)
   assert.deepEqual(await decryptRecord(encryptKey, record.id, data), record)
   assert.notEqual(data, await encryptRecord(encryptKey, record))
@@ -52,7 +52,7 @@ test('fixed values', async () => {
   if (!existsSync(file)) {
     writeFileSync(file, JSON.stringify(actual, null, 2) + '\n')
   }
-  const { tags, ...expected } = JSON.parse(readFileSync(file, 'utf8'))
+  const { tags, rows, ...expected } = JSON.parse(readFileSync(file, 'utf8'))
   assert.deepEqual(actual, expected)
 })
 
@@ -60,6 +60,13 @@ test('tags written in a text', () => {
   const { tags } = JSON.parse(readFileSync(new URL('./shared/vectors.json', import.meta.url), 'utf8'))
   for (const [text, expected] of tags) {
     assert.deepEqual(tagsIn(text), expected, text)
+  }
+})
+
+test('rows of a pasted list', () => {
+  const { rows } = JSON.parse(readFileSync(new URL('./shared/vectors.json', import.meta.url), 'utf8'))
+  for (const [text, expected] of rows) {
+    assert.deepEqual(rowsIn(text).map(({ text, done }) => [text, done]), expected, text)
   }
 })
 

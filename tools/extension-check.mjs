@@ -64,7 +64,12 @@ async function openBrowser(name) {
       const { exceptionDetails } = await send('Runtime.evaluate', { expression }, sessionId)
       assert.equal(exceptionDetails, undefined)
     },
-    openPage: url => send('Target.createTarget', { url, newWindow: true, width: 800, height: 600 }),
+    // Resolves to a function that runs code in that page
+    async openPage(url) {
+      const { targetId } = await send('Target.createTarget', { url, newWindow: true, width: 800, height: 600 })
+      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+      return expression => send('Runtime.evaluate', { expression }, sessionId)
+    },
     async open(query = '') {
       const { targetId } = await send('Target.createTarget', { url: `chrome-extension://${id}/app.html${query}`, newWindow: true, width: 420, height: 640 })
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
@@ -244,16 +249,30 @@ try {
     }
     response.setHeader('Content-Type', 'text/html')
     response.end(`<title>Soup</title><meta name="description" content="How to  cook it"><body style="margin:0;background:#fff">
-      <a href="/other?utm_source=x">Another <b>soup</b></a><br><img src="/pic1.png" width="64"><br>
+      <a href="/other?utm_source=x">Another <b>soup</b></a><br>
+      <div id="words"><h2>For <i>two</i></h2><p>Take <b>one <strong>big</strong> </b>onion,\n see <a href="/onions">all onions</a><a href="#n">[1]</a>.</p><style>x</style><p hidden>no</p>
+        <ul><li>Cut<ul><li><em>small</em></li></ul></li><li><p>Fry</p><p>5 * 2 min</p></li></ul><pre>a  b\n  c</pre><table><tr><td>Salt</td><td>1 g</td></tr><tr><td>Oil</td><td>2 g</td></tr></table>
+        <blockquote><p>Said</p><pre>x
+\`\`\`y</pre></blockquote><ul><li><pre>z</pre></li><ul><li>deep</li></ul></ul><table><tr><td><pre>1\n2</pre></td><td><pre>m\nn</pre></td></tr></table></div><img src="/pic1.png" width="64"><br>
       <img src="http://127.0.0.1:${site.address().port}/pic2.png" width="200" height="100" style="position:absolute;left:300px;top:200px">`)
   })
   await new Promise(resolve => site.listen(0, resolve))
   const address = `http://localhost:${site.address().port}/`
   await a.openPage(address)
   await wait(500)
-  const save = info => a.runInBackground(`chrome.tabs.query({ url: '${address}*' }).then(([tab]) => chrome.contextMenus.onClicked.dispatch({ pageUrl: tab.url, frameId: 0, ...${JSON.stringify(info)} }, tab))`)
+  const save = info => a.runInBackground(`chrome.tabs.query({ url: '${address}' }).then(([tab]) => chrome.contextMenus.onClicked.dispatch({ pageUrl: tab.url, frameId: 0, ...${JSON.stringify(info)} }, tab))`)
   await save({ menuItemId: 'page' })
   await pageA.run("await until(() => titles().includes('Soup'))")
+  // With its formatting
+  const words = await a.openPage(`${address}?words`)
+  await wait(300)
+  await words("getSelection().selectAllChildren(document.getElementById('words'))")
+  await a.runInBackground(`chrome.tabs.query({ url: '${address}?words' }).then(([tab]) => chrome.contextMenus.onClicked.dispatch({ menuItemId: 'selection', selectionText: 'x', pageUrl: 'https://example.com/words', frameId: 0 }, { ...tab, title: 'Words' }))`)
+  await pageA.run("await until(() => titles().includes('Words')); button('Words').click(); await wait(100)")
+  await pageA.picture('words')
+  assert.equal(await pageA.run(`button('Edit').click(); const text = $('#editor .body').value; button('Back').click(); await wait(100); return text`), ['https://example.com/words', '',
+    ...['## For two', '', `Take **one big** onion, see [all onions](${address}onions)[1].`, '', '- Cut', '  - *small*', '- Fry', '  5 \\* 2 min', '', '```', 'a  b', '  c', '```', '', 'Salt | 1 g', 'Oil | 2 g', '', '> Said', '>', '> ```', '> x', '> \u200b```y', '> ```', '', '```', 'z', '```', '  - deep', '', '```', 'm', 'n', '```'].map(line => `> ${line}`.trim())].join('\n'))
+
   await save({ menuItemId: 'link', linkUrl: `${address}other?utm_source=x` })
   await pageA.run("await until(() => titles().includes('Another soup'))")
   await save({ menuItemId: 'image', srcUrl: `${address}pic1.png` })
@@ -273,8 +292,23 @@ try {
   assert.deepEqual(await pageA.run('return titles()'), ['Plan'])
   await pageA.run("button('saved', $('#chips')).click(); await wait(100)")
   await pageA.picture('saved')
-  assert.deepEqual(await pageA.run('return titles()'), ['Another soup', 'Example page', 'Soup'])
+  assert.deepEqual(await pageA.run('return titles()'), ['Another soup', 'Example page', 'Soup', 'Words'])
+  // Tasks in a text, and a list pasted into the title of a new one
+  assert.equal(await pageA.run(`button('All', $('#chips')).click(); await wait(100); button('New note').click(); await wait(100); button('Note', $('.menu')).click(); await wait(100)
+    type($('#editor .title'), 'Tasks'); type($('#editor .body'), '- [ ] one\\n- [x] two'); await wait(200); button('View').click(); await wait(100)
+    $('.task input').click(); await wait(200); const kept = document.activeElement.dataset.key; button('Edit').click(); const text = $('#editor .body').value; button('Back').click(); await wait(100); return text`), '- [x] one\n- [x] two')
+  assert.deepEqual(await pageA.run(`button('New note').click(); await wait(100); button('Checklist', $('.menu')).click(); await wait(100)
+    const data = new DataTransfer(); data.setData('text', '1. Flour\\n2. Sugar\\n'); $('#editor .title').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    await wait(300); const rows = [...document.querySelectorAll('#editor .row textarea')].map(row => row.value); type($('#editor .title'), 'Baking'); await wait(200); button('Back').click(); await wait(100); return rows`), ['Flour', 'Sugar'])
   await pageA.run("button('All', $('#chips')).click(); await wait(100)")
+  // A list that is read only can't be sorted, and a link follows a note that was renamed when the window closed at once
+  await pageA.run("button('New note').click(); await wait(100); button('Note', $('.menu')).click(); await wait(100); type($('#editor .title'), 'Points'); type($('#editor .body'), 'to [[Baking]]'); await wait(200); button('Back').click(); await wait(100)")
+  const quick = await a.open()
+  await quick.run("button('Baking').click(); await wait(100); type($('#editor .title'), 'Cakes'); await wait(100)")
+  await quick.close()
+  const later = await a.open()
+  assert.equal(await later.run("await wait(300); button('Points').click(); await wait(100); if (button('Edit')) button('Edit').click(); return $('#editor .body').value"), 'to [[Cakes]]')
+  await later.close()
   console.log('a right click saves text, pages, links and images, one note for each page; #tags work')
 
   assert.equal(await pageA.run(`${bodyOf('Plan')} const before = body.value; type(body, 'x'.repeat(150)); await wait(200); type(body, 'Oops'); await wait(300)

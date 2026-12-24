@@ -1,4 +1,5 @@
 // Reminders, older versions of a note, and the weekly backup
+import { makeMarkdownFiles, makeZip } from './export.js'
 import { getField } from '../shared/records.js'
 import { makeBackup } from './backup.js'
 import { h, showBox, showMessage } from './dom.js'
@@ -126,6 +127,12 @@ export async function showVersions(engine, id, onRestored) {
 // Backup, once a week, into the folder for downloads
 
 const fileName = () => `notesync-${new Date().toLocaleDateString('sv')}.notesync`
+
+export async function saveMarkdown(engine) {
+  const url = URL.createObjectURL(makeZip(await makeMarkdownFiles(engine)))
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  h('a', { href: url, download: fileName().replace('.notesync', '.zip') }).click()
+}
 
 export async function saveBackup(engine) {
   const url = await backupUrl(engine)

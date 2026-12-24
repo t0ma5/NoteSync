@@ -573,6 +573,33 @@ class SyncTest {
     }
 
     @Test
+    fun `what was written into a note that another device shared meanwhile stays`() = runBlocking {
+        connect()
+        val text = pc.addText("old")
+        val list = pc.notes.addNote(CHECKLIST, null)
+        pc.notes.update(list, "title" to "Shopping")
+        pc.notes.addRows(list, "Milk")
+        val deleted = pc.addText("x")
+        syncAll()
+        phone.notes.update(text, "body" to "written on the train")
+        phone.notes.addRows(list, "Bread")
+        phone.notes.update(deleted, "body" to "y")
+        pc.notes.shareNote(text)
+        pc.notes.shareNote(list)
+        pc.notes.delete(listOf(deleted))
+        syncAll()
+        syncAll()
+        for (device in listOf(pc, phone)) {
+            val seen = device.notes.records("note").map { note -> Triple(note.text("body"), device.notes.isShared(note.id), device.notes.rows(note.id).map { it.text("text") }.sorted()) }
+            val expected = setOf(
+                Triple("old", true, emptyList()), Triple("written on the train", false, emptyList()),
+                Triple("", true, listOf("Milk")), Triple("", false, listOf("Bread", "Milk")),
+            )
+            assertEquals(expected to 4, seen.toSet() to seen.size)
+        }
+    }
+
+    @Test
     fun `an image that is missing on the server is not asked for all the time`() = runBlocking {
         connect()
         val id = pc.addText("a")

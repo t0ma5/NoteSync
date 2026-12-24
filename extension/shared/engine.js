@@ -7,7 +7,7 @@
 // themselves about the note, such as the pin.
 import { decryptRecord, deriveKeys, encryptRecord, fromBase64Url, newVaultKey, sha256, toBase64Url, toHex } from './crypto.js'
 import {
-  compareOrder, getField, isGone, linkName, mergeRecords, mergeText, newId, nextTime, orderBetween, sameRecord, stampDevice, withFields
+  checkRecord, compareOrder, getField, isGone, linkName, mergeRecords, mergeText, newId, nextTime, orderBetween, sameRecord, stampDevice, withFields
 } from './records.js'
 
 const MAX_PUSH = 100
@@ -18,7 +18,13 @@ const MAX_ROUNDS = 200
 const MAX_SHARES = 40
 const OWN_FIELDS = ['pinned', 'order', 'tags', 'trashed', 'readOnly', 'remind', 'repeat']
 
-export const emptyState = () => ({ epoch: null, cursor: 0, shares: {}, entries: {} })
+const BIN_DAYS = 30
+// The server takes this many people at once
+const MAX_PEOPLE = 50
+
+// restarted: the spaces that turned out to be new on the server and don't have their images there yet, see images.js.
+// '' is the own one, which also needs its people again.
+export const emptyState = () => ({ epoch: null, cursor: 0, shares: {}, restarted: [], entries: {} })
 
 const valuesOf = record => Object.fromEntries(Object.entries(record.f).map(([name, [value]]) => [name, value]))
 // The same key gives the same id on every device, so joining twice is joining once
@@ -60,9 +66,9 @@ export class Engine {
     this.send = send
     this.save = save
     this.running = null
-    // The spaces that turned out to be new on the server, see images.js
-    this.restarted = new Set()
     this.imageFailures = new Map()
+    // What was written here in notes that another device shared meanwhile, until their share is here
+    this.unsent = []
   }
 
   // What an entry looks like to its user, or null when it belongs to a shared note they have left
@@ -129,6 +135,15 @@ export class Engine {
     this.#add(record, values.note ? this.state.entries[values.note]?.space : undefined)
     await this.save([record.id])
     return record
+  }
+
+  // Several of one kind, saved in one go
+  async createAll(kind, list) {
+    const records = list.map(values => withFields({ id: newId(), kind, f: {} }, values, this.clock))
+    for (const record of records) {
+      this.#add(record, this.state.entries[getField(record, 'note')]?.space)
+    }
+    await this.save(records.map(({ id }) => id))
   }
 
   // A new note, above all others
@@ -253,12 +268,17 @@ export class Engine {
     if (!from || !to || from === to || this.findByTitle(from)) {
       return
     }
+    // No await before the save: an edit can't slip in between
+    const ids = []
     for (const note of this.records('note')) {
       const body = getField(note, 'body') ?? ''
       const changed = body.replace(/\[\[([^[\]\n]+)\]\]/g, (link, name) => linkName(name).toLowerCase() === from.toLowerCase() ? `[[${to}]]` : link)
       if (changed !== body && !this.isShared(note.id)) {
-        await this.update(note.id, { body: changed })
+        ids.push(...this.#change(note.id, { body: changed }))
       }
+    }
+    if (ids.length > 0) {
+      await this.save(ids)
     }
   }
 
@@ -327,6 +347,17 @@ export class Engine {
     await this.update(id, { gone: true })
   }
 
+  // A server that lost its database doesn't know them any more
+  async sendPeople() {
+    const add = await Promise.all(this.records('person').map(async ({ id }) => {
+      const { vault, token } = await deriveKeys(this.personKey(id))
+      return { vault, tokenHash: toHex(await sha256(new TextEncoder().encode(token))) }
+    }))
+    for (let i = 0; i < add.length; i += MAX_PEOPLE) {
+      await this.#changePeople({ add: add.slice(i, i + MAX_PEOPLE), remove: [] })
+    }
+  }
+
   personKey(id) {
     return fromBase64Url(getField(this.get(id), 'key'))
   }
@@ -351,6 +382,14 @@ export class Engine {
     }
     if (removed.length + states.length > 0) {
       await this.save([], removed)
+    }
+  }
+
+  // With a server only right after a sync: the note may have been taken out of the bin on another device
+  async emptyOldBin(now = Date.now()) {
+    const limit = now - BIN_DAYS * 86400_000
+    for (const note of this.records('note').filter(note => getField(note, 'trashed') && getField(note, 'trashed') < limit)) {
+      await this.delete(note.id)
     }
   }
 
@@ -426,7 +465,7 @@ export class Engine {
         }
         for (const { id, seq, data } of changed) {
           try {
-            part.received.push({ seq, record: await decryptRecord(part.encryptKey, id, data) })
+            part.received.push({ seq, record: checkRecord(await decryptRecord(part.encryptKey, id, data)) })
           } catch {
             result.unreadable++
           }
@@ -446,6 +485,9 @@ export class Engine {
           settled.delete(space)
           changed = null
           continue
+        }
+        if (!space) {
+          this.unsent.push(...this.#unsentIn(received))
         }
         for (const { seq, record } of received) {
           const copy = this.#receive(space, record, seq)
@@ -467,6 +509,9 @@ export class Engine {
         result.received += received.length
         result.sent += answer.accepted.length
         answer.more ? settled.delete(space) : settled.add(space)
+      }
+      for (const id of this.#keepUnsent()) {
+        changed?.add(id)
       }
       await this.save(changed && [...changed].filter(id => this.state.entries[id]))
 
@@ -529,13 +574,49 @@ export class Engine {
   // it still tells which ones were not changed here.
   startOver(epoch, space = '') {
     Object.assign(this.#stateOf(space), { epoch, cursor: 0 })
-    this.restarted.add(space)
+    this.state.restarted = [...new Set([...this.state.restarted, space])]
     for (const entry of Object.values(this.state.entries)) {
       if ((entry.space ?? '') === space) {
         entry.seq = 0
         entry.dirty = true
       }
     }
+  }
+
+  // Sharing gives a note a new id and deletes the old one. What was written into the old one here and not sent yet would
+  // go with it. Called before that is received.
+  #unsentIn(received) {
+    return received.filter(({ record }) => isGone(record)).map(({ record }) => this.state.entries[record.id]).filter(entry => {
+      if (!entry || entry.space || entry.record.kind !== 'note' || isGone(entry.record)) {
+        return false
+      }
+      const { body } = entry.record.f
+      return (entry.dirty && body && body[1] !== entry.base?.[1]) || this.#contentOf(entry.record.id).some(({ id }) => this.state.entries[id].dirty)
+    }).map(({ record }) => ({ note: record, content: this.#contentOf(record.id) }))
+  }
+
+  // Keeps it as a note of its own once it is clear that the note was shared. One that was deleted stays deleted.
+  // Returns the ids that need saving.
+  #keepUnsent() {
+    const shared = new Set(Object.values(this.state.entries).filter(entry => this.#isActive(entry)).map(({ record }) => getField(record, 'was')))
+    const ids = []
+    for (const { note, content } of this.unsent.filter(({ note }) => shared.has(note.id))) {
+      const second = secondVersion(note.id, note, this.clock)
+      this.#add(second)
+      ids.push(second.id)
+      for (const record of content) {
+        if (!isGone(this.state.entries[record.id].record)) {
+          // New here, so the other device has not moved it
+          ids.push(...this.#change(record.id, { note: second.id }))
+        } else if (record.kind === 'item') {
+          const row = withFields({ id: newId(), kind: 'item', f: {} }, { ...valuesOf(record), note: second.id }, this.clock)
+          this.#add(row)
+          ids.push(row.id)
+        }
+      }
+    }
+    this.unsent = this.unsent.filter(({ note }) => !shared.has(note.id))
+    return ids
   }
 
   // Returns the id of the second note when a text had to be kept twice

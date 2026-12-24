@@ -30,7 +30,8 @@ export function clipToNote({ selection = '', link = '', linkText = '', page = {}
   const address = cleanAddress(link || page.url || '')
   const text = selection.replaceAll('\r\n', '\n').trim() || (link ? '' : oneLine(page.description ?? '').slice(0, LONGEST))
   return {
-    title: oneLine(link ? linkText || address : page.title ?? '').slice(0, LONGEST),
+    // A # there would become a tag
+    title: oneLine(link ? linkText || address : page.title ?? '').replace(/(?<![^\s(])#(?=\p{L})/gu, '').slice(0, LONGEST),
     address,
     quote: text && text.split('\n').map(line => `> ${line}`.trimEnd()).join('\n')
   }

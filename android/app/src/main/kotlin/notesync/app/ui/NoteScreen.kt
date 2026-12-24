@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,7 +95,9 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
     var askDeleteDone by remember { mutableStateOf(false) }
     var askLink by rememberSaveable { mutableStateOf(false) }
     val firstTitle = rememberSaveable(id) { note.text("title") }
-    var typed by remember(id) { mutableStateOf(TextFieldValue(note.text("body"))) }
+    // Only the place of the cursor is kept when the phone is rotated: a long text would be too much
+    var cursor by rememberSaveable(id) { mutableIntStateOf(0) }
+    var typed by remember(id) { mutableStateOf(note.text("body").let { TextFieldValue(it, TextRange(cursor.coerceAtMost(it.length))) }) }
     // Changed elsewhere, for example by a sync: the cursor stays about where it was
     val body = note.text("body").let { if (it == typed.text) typed else TextFieldValue(it, TextRange(typed.selection.end.coerceAtMost(it.length))) }
     val putLink = { name: String ->
@@ -102,6 +105,7 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
         val isOpen = body.text.startsWith("[[", at - 2)
         val link = if (isOpen) "$name]]" else "[[$name]]"
         typed = TextFieldValue(body.text.replaceRange(at, at, link), TextRange(at + link.length))
+        cursor = at + link.length
         notes.update(id, "body" to typed.text)
         askLink = false
     }
@@ -180,7 +184,16 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
             item("title") {
                 val focus = LocalFocusManager.current
                 PlainField(
-                    note.text("title"), { notes.update(id, "title" to it.replace('\n', ' ')) }, stringResource(R.string.title),
+                    note.text("title"),
+                    {
+                        // A new list begins with its title, so that is where a copied one is pasted
+                        if (type != TEXT && note.text("title").isEmpty() && '\n' in it.trim()) {
+                            notes.addRows(id, it)
+                        } else {
+                            notes.update(id, "title" to it.replace('\n', ' '))
+                        }
+                    },
+                    stringResource(R.string.title),
                     Modifier.fillMaxWidth().padding(horizontal = SidePadding, vertical = 8.dp).focusRequester(titleFocus), stringResource(R.string.title),
                     MaterialTheme.typography.headlineSmall, readOnly = readOnly,
                     keyboard = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
@@ -201,12 +214,13 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
                 item("body") {
                     val place = Modifier.fillMaxWidth().padding(horizontal = SidePadding, vertical = 8.dp).heightIn(min = 240.dp)
                     if (formatted) {
-                        SelectionContainer { MarkdownView(body.text, place) }
+                        SelectionContainer { MarkdownView(body.text, place, onTask = notes.ticker(note).takeIf { !readOnly }) }
                     } else {
                         val change = { new: TextFieldValue ->
                             val at = new.selection.end
                             askLink = new.text.length == body.text.length + 1 && new.selection.collapsed && new.text.startsWith("[[", at - 2)
                             typed = new
+                            cursor = at
                             if (new.text != body.text) {
                                 notes.update(id, "body" to new.text)
                             }

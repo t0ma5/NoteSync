@@ -1,4 +1,5 @@
 // Images in a note: made small enough, shown under the title, and opened large
+import { imageEnding } from '../shared/images.js'
 import { getField } from '../shared/records.js'
 import { ask, h, showMessage } from './dom.js'
 import { prepareImage } from './prepare.js'
@@ -61,7 +62,7 @@ export function showImages(engine, noteId, box, readOnly) {
 
 function openImage(engine, image, url, readOnly) {
   const button = (text, onclick, extra = '') => h('button', { type: 'button', className: `text-button ${extra}`, onclick }, text)
-  const ending = getField(image, 'type').split('/')[1]
+  const ending = imageEnding(image)
   viewer.replaceChildren(
     h('img', { src: url, alt: '' }),
     h('div', { className: 'actions' },

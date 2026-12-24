@@ -26,6 +26,9 @@
     <string name="import_short">Import</string>
     <string name="import_backup">Import backup</string>
     <string name="save_backup">Save backup</string>
+    <string name="export_markdown">Export as Markdown</string>
+    <string name="exported">Saved as Markdown files. They are not encrypted.</string>
+    <string name="text_saved">Saved to NoteSync</string>
     <string name="sync">Sync</string>
     <string name="light_theme">Light theme</string>
     <string name="empty_bin">Empty bin</string>

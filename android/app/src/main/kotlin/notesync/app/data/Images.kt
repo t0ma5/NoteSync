@@ -21,6 +21,9 @@ private const val MAX_BYTES = 1_500_000
 private const val KEEP_BYTES = 500_000
 private val ID = Regex("[0-9a-z]{20}")
 
+// What it is called when it is saved as a file. The type comes from others, so it could be anything.
+fun imageEnding(type: String) = type.removePrefix("image/").takeIf { it in setOf("png", "jpeg", "webp", "gif") } ?: "bin"
+
 // Ids of others become names of files here
 fun isId(text: String) = ID.matches(text)
 

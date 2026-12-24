@@ -165,8 +165,8 @@ export async function openNotes(onChange, { isBackground = false } = {}) {
       transaction.objectStore('unsent').delete(id)
     }
     if (isBackground) {
-      const { epoch, cursor, shares } = engine.state
-      transaction.objectStore('meta').put({ epoch, cursor, shares }, 'sync')
+      const { epoch, cursor, shares, restarted } = engine.state
+      transaction.objectStore('meta').put({ epoch, cursor, shares, restarted }, 'sync')
     }
     await finished(transaction)
     channel.postMessage('changed')
@@ -192,7 +192,7 @@ export async function openNotes(onChange, { isBackground = false } = {}) {
       done(transaction.objectStore('entries').getAll()),
       done(transaction.objectStore('meta').get('sync'))
     ])
-    Object.assign(engine.state, { epoch: null, cursor: 0, shares: {} }, sync)
+    Object.assign(engine.state, { epoch: null, cursor: 0, shares: {}, restarted: [] }, sync)
     entries.forEach((stored, i) => {
       const id = ids[i]
       const mine = engine.state.entries[id]

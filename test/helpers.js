@@ -28,6 +28,9 @@ export async function makeServer(vaultKey = newVaultKey()) {
     requests: 0,
     online: true,
     loseAnswers: 0,
+    forgetPeople() {
+      list.exec('DELETE FROM people')
+    },
     reset() {
       this.databases.clear()
     },

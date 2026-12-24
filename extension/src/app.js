@@ -1,15 +1,14 @@
 import { cleanImages } from '../shared/images.js'
-import { compareOrder, getField, linkName, newId, orderBetween, tagsIn } from '../shared/records.js'
+import { compareOrder, getField, linkName, newId, orderBetween, rowsIn, tagsIn } from '../shared/records.js'
 import { importBackup, LOCKED, needsPassword, openTomatoBackup } from './backup.js'
 import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
-import { askNote, askReminder, backupIfDue, isBackupOn, isDue, remindTime, saveBackup, setBackupOn, showTime, showVersions } from './extras.js'
-import { renderMarkdown } from './markdown.js'
+import { askNote, askReminder, backupIfDue, isBackupOn, isDue, remindTime, saveBackup, saveMarkdown, setBackupOn, showTime, showVersions } from './extras.js'
+import { renderMarkdown, setTask } from './markdown.js'
 import { addImages, forgetImages, isImage, showImages } from './pictures.js'
 import { openNotes, tellBackground } from './storage.js'
 import { addShared, askToShare, backupKey, isAdmin, showPeople, showShareCode, showSync, startSync } from './sync.js'
 
 const PINNED_ROWS = 12
-const BIN_DAYS = 30
 
 const $ = id => document.getElementById(id)
 const list = $('list')
@@ -97,12 +96,25 @@ async function createNote(type) {
 async function addRows(noteId, text) {
   const type = typeOf(engine.get(noteId))
   let last = rowsOf(noteId).map(row => getField(row, 'order') ?? '').sort().at(-1) ?? ''
-  for (const line of text.split('\n').map(part => part.trim()).filter(Boolean)) {
+  // All in one go: the toolbar window can close right after
+  await engine.createAll('item', rowsIn(text).map(({ text: row, done }) => {
     last = orderBetween(last, null)
-    await engine.create('item', { note: noteId, text: line, ...(type === 'counter' ? { count: 0 } : { done: false }), order: last, created: Date.now() })
-  }
+    return { note: noteId, text: row, ...(type === 'counter' ? { count: 0 } : { done }), order: last, created: Date.now() }
+  }))
   refreshNow()
 }
+
+// Several lines pasted where only one fits become rows
+const pasteRows = noteId => async event => {
+  const text = event.clipboardData.getData('text')
+  if (text.trim().includes('\n') && !getField(engine.get(noteId), 'readOnly')) {
+    event.preventDefault()
+    await addRows(noteId, text)
+  }
+}
+
+// For the squares of a text: ticks the task on that line
+const tickTask = id => (line, done) => change(id, { body: setTask(getField(engine.get(id), 'body') ?? '', line, done) })
 
 async function deleteRow(row) {
   const values = Object.fromEntries(Object.entries(row.f).map(([name, [value]]) => [name, value]))
@@ -255,7 +267,7 @@ function nameOf(note) {
 function pinnedContent(note) {
   if (typeOf(note) === 'text') {
     const body = getField(note, 'body')
-    return body && titleOf(note) ? h('div', { className: 'markdown' }, renderMarkdown(body.slice(0, 2000))) : null
+    return body && titleOf(note) ? h('div', { className: 'markdown' }, renderMarkdown(body.slice(0, 2000), { key: note.id, onTask: !getField(note, 'readOnly') && tickTask(note.id) })) : null
   }
   const readOnly = Boolean(getField(note, 'readOnly'))
   const rows = openRows(note).slice(0, PINNED_ROWS).map(row => h('li', { className: 'row' },
@@ -274,6 +286,7 @@ function pinnedContent(note) {
     'data-key': `add-${note.id}`,
     value: draftOf(note.id),
     oninput: event => keepDraft(note.id, event.target.value),
+    onpaste: pasteRows(note.id),
     onkeydown: async event => {
       if (event.key === 'Enter' && event.target.value.trim()) {
         const text = event.target.value
@@ -380,6 +393,40 @@ function renderTags() {
 // Editor
 
 let open = null
+// Notes that wait for an image. An empty one is not deleted before it is there.
+const receiving = new Set()
+
+// The titles that notes had before they were changed, until the links to them are too. The toolbar window can close at
+// any time, so this outlives it.
+const readRenames = () => JSON.parse(localStorage.getItem('renames') ?? '{}')
+const keepRenames = renames => localStorage.setItem('renames', JSON.stringify(renames))
+
+function noteRename(id) {
+  const renames = readRenames()
+  if (!(id in renames)) {
+    keepRenames({ ...renames, [id]: open.firstTitle })
+  }
+}
+
+// What was left when a window closed. Another window may still be in the middle of typing: that one goes on from here.
+async function finishRenames() {
+  for (const [id, title] of Object.entries(readRenames())) {
+    const now = titleOf(engine.get(id) ?? { f: {} })
+    const { [id]: before, ...others } = readRenames()
+    keepRenames(!now || now === title ? others : { ...others, [id]: now })
+    await engine.renameLinks(title, now)
+  }
+}
+
+async function deleteIfEmpty(id) {
+  const note = engine.get(id)
+  const isEmpty = note && !getField(note, 'gone') && !engine.isShared(id) && !titleOf(note) && !getField(note, 'body') && rowsOf(id).length === 0 && engine.imagesOf(id).length === 0
+  if (isEmpty && !receiving.has(id)) {
+    await engine.delete(id)
+  }
+}
+
+const isReadOnly = id => Boolean(getField(engine.get(id) ?? { f: {} }, 'readOnly'))
 
 function openEditor(id, isNew = false) {
   finishEditor()
@@ -392,6 +439,7 @@ function openEditor(id, isNew = false) {
     oninput: event => change(id, { [name]: event.target.value })
   })
   open.title = field('input', 'title', { className: 'title', placeholder: 'Title', 'aria-label': 'Title' })
+  open.title.addEventListener('input', () => noteRename(id))
   open.pin = iconButton('pin', 'Pin', () => change(id, { pinned: !isPinned(engine.get(id)) }))
   open.view = h('button', { type: 'button', className: 'text-button', onclick: toggleMarkdown })
   open.notice = h('p', { className: 'notice' })
@@ -435,18 +483,14 @@ function openEditor(id, isNew = false) {
           await addRows(id, text)
         }
       },
-      onpaste: async event => {
-        const text = event.clipboardData.getData('text')
-        if (text.includes('\n')) {
-          event.preventDefault()
-          await addRows(id, text)
-        }
-      }
+      onpaste: pasteRows(id)
     })
     for (const rows of [open.list, open.doneList]) {
-      makeSortable(rows, { handle: '.handle', onMove: (row, target, after) => moveTo(rowsOf(id), row, target, after) })
+      makeSortable(rows, { handle: '.handle', onMove: (row, target, after) => isReadOnly(id) ? null : moveTo(rowsOf(id), row, target, after) })
     }
     content.append(open.list, open.add, open.done)
+    // A new list begins with its title, so that is where a copied one is pasted
+    open.title.addEventListener('paste', event => open.title.value || pasteRows(id)(event))
   }
 
   content.append(open.tags)
@@ -457,6 +501,10 @@ function openEditor(id, isNew = false) {
       iconButton('menu', 'More', event => openMenu(event.currentTarget, noteMenu(id)))),
     content)
   renderEditor()
+  if (!open) {
+    // Deleted in the meantime
+    return
+  }
   editor.showModal()
   if (isNew) {
     open.title.focus()
@@ -515,7 +563,11 @@ function renderEditor() {
     open.preview.hidden = !open.markdown
     open.view.textContent = open.markdown ? 'Edit' : 'View'
     if (open.markdown) {
-      open.preview.replaceChildren(renderMarkdown(text))
+      const key = open.preview.contains(document.activeElement) && document.activeElement.dataset.key
+      open.preview.replaceChildren(renderMarkdown(text, { key: 'open', onTask: !readOnly && tickTask(open.id) }))
+      if (key) {
+        open.preview.querySelector(`[data-key="${key}"]`)?.focus()
+      }
     }
     return
   }
@@ -575,7 +627,7 @@ function buildRow(row) {
         event.preventDefault()
         const down = event.key === 'ArrowDown'
         const next = down ? element.nextElementSibling : element.previousElementSibling
-        if (next) {
+        if (next && !isReadOnly(getField(row, 'note'))) {
           moveTo(rowsOf(getField(row, 'note')), id, next.dataset.id, down)
         }
       }
@@ -675,12 +727,12 @@ async function finishEditor() {
     keepDraft(id, '')
     await addRows(id, add.value)
   }
-  const note = engine.get(id)
   // A new note that stayed empty is not worth keeping
-  if (note && !getField(note, 'gone') && !engine.isShared(id) && !titleOf(note) && !getField(note, 'body') && rowsOf(id).length === 0 && engine.imagesOf(id).length === 0) {
-    await engine.delete(id)
-  } else if (note && !getField(note, 'gone')) {
-    await engine.renameLinks(firstTitle, titleOf(note))
+  await deleteIfEmpty(id)
+  const { [id]: title, ...others } = readRenames()
+  if (title !== undefined) {
+    keepRenames(others)
+    await engine.renameLinks(title, titleOf(engine.get(id) ?? { f: {} }))
   }
   refresh()
 }
@@ -706,12 +758,22 @@ async function takeImages(files) {
     showMessage('This note is read only')
     return
   }
+  const before = open
   id ??= (await engine.addNote('text', { tags: filter ? [filter] : [] })).id
-  await addImages(engine, id, files)
-  if (open?.id !== id) {
+  receiving.add(id)
+  try {
+    await addImages(engine, id, files)
+  } finally {
+    receiving.delete(id)
+  }
+  if (!before && !open) {
     leaveBin()
     refreshNow()
     openEditor(id)
+  } else if (open?.id !== id) {
+    // Closed while the image was made smaller
+    await deleteIfEmpty(id)
+    refresh()
   }
 }
 
@@ -802,6 +864,10 @@ async function mainMenu() {
       await saveBackup(engine)
       showMessage(linked() ? 'Saved, encrypted with your pairing code' : 'Saved without encryption: that needs the pairing code of sync')
     }],
+    ['Export as Markdown', async () => {
+      await saveMarkdown(engine)
+      showMessage('Saved as Markdown files. They are not encrypted.')
+    }],
     ['Weekly backup', async () => {
       await setBackupOn(!backupOn)
       showMessage(backupOn ? 'Weekly backup is off' : 'Saved once a week in your downloads, in “NoteSync”')
@@ -838,11 +904,9 @@ function refreshNow() {
 }
 
 async function clearOldBin() {
-  const limit = Date.now() - BIN_DAYS * 86400_000
-  for (const note of engine.records('note')) {
-    if (isTrashed(note) && getField(note, 'trashed') < limit) {
-      await engine.delete(note.id)
-    }
+  // With a server the background script does it, once it has heard from the other devices
+  if (!linked()) {
+    await engine.emptyOldBin()
   }
   await engine.deleteLostRows()
   await cleanImages(engine, engine.images)
@@ -851,6 +915,7 @@ async function clearOldBin() {
 engine = await openNotes(refresh)
 const linked = await startSync(engine.channel, state => { $('sync-state').textContent = state })
 await clearOldBin()
+await finishRenames()
 $('menu').append(icon('menu'))
 $('new').append(icon('plus'))
 $('menu').addEventListener('click', async () => openMenu($('menu'), await mainMenu()))

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,11 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -53,13 +52,19 @@ import notesync.app.data.parseMarkdown
 val LocalOpenNote = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 @Composable
-fun MarkdownView(text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyLarge) {
+fun MarkdownView(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyLarge,
+    // When the task on a line is ticked. Without it they can't be.
+    onTask: ((line: Int, done: Boolean) -> Unit)? = null,
+) {
     val blocks = remember(text) { parseMarkdown(text) }
-    Blocks(blocks, style, MaterialTheme.colorScheme.onSurface, modifier)
+    Blocks(blocks, style, MaterialTheme.colorScheme.onSurface, onTask, modifier)
 }
 
 @Composable
-private fun Blocks(blocks: List<Block>, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+private fun Blocks(blocks: List<Block>, style: TextStyle, color: Color, onTask: ((Int, Boolean) -> Unit)?, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Column(modifier, Arrangement.spacedBy(10.dp)) {
         for (block in blocks) {
@@ -80,9 +85,9 @@ private fun Blocks(blocks: List<Block>, style: TextStyle, color: Color, modifier
                 }
                 is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
                     Box(Modifier.width(1.dp).fillMaxHeight().background(colors.outline))
-                    Blocks(block.content, style, colors.onSurfaceVariant, Modifier.padding(start = 14.dp))
+                    Blocks(block.content, style, colors.onSurfaceVariant, onTask, Modifier.padding(start = 14.dp))
                 }
-                is Block.Items -> Items(block, style, color)
+                is Block.Items -> Items(block, style, color, onTask)
                 Block.Rule -> HorizontalDivider(color = colors.outlineVariant)
             }
         }
@@ -90,14 +95,14 @@ private fun Blocks(blocks: List<Block>, style: TextStyle, color: Color, modifier
 }
 
 @Composable
-private fun Items(list: Block.Items, style: TextStyle, color: Color) {
+private fun Items(list: Block.Items, style: TextStyle, color: Color, onTask: ((Int, Boolean) -> Unit)?) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         list.items.forEachIndexed { index, item ->
             Row {
-                Mark(list, index, item, style, color)
+                Mark(list, index, item, style, color, onTask)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(styled(item.content), color = color, style = style)
-                    item.nested.forEach { Items(it, style, color) }
+                    item.nested.forEach { Items(it, style, color, onTask) }
                 }
             }
         }
@@ -105,7 +110,7 @@ private fun Items(list: Block.Items, style: TextStyle, color: Color) {
 }
 
 @Composable
-private fun Mark(list: Block.Items, index: Int, item: Item, style: TextStyle, color: Color) {
+private fun Mark(list: Block.Items, index: Int, item: Item, style: TextStyle, color: Color, onTask: ((Int, Boolean) -> Unit)?) {
     val done = item.done
     val start = list.start
     if (done == null) {
@@ -113,12 +118,11 @@ private fun Mark(list: Block.Items, index: Int, item: Item, style: TextStyle, co
         return
     }
     val line = MaterialTheme.colorScheme.outline
+    val label = styled(item.content).text
     Box(
         Modifier
-            .semantics {
-                role = Role.Checkbox
-                toggleableState = ToggleableState(done)
-            }
+            .toggleable(done, onTask != null && item.line != null, Role.Checkbox) { onTask!!(item.line!!, it) }
+            .semantics { contentDescription = label }
             .padding(top = 5.dp, end = 10.dp)
             .size(14.dp)
             .border(1.dp, line),

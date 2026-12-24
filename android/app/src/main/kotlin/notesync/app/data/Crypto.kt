@@ -59,7 +59,7 @@ class Keys(vaultKey: ByteArray) {
 
     fun decrypt(id: String, data: String): Record {
         val record = Record.fromJson(Json.parseToJsonElement(String(decryptBytes("v1|$id", Base64.getDecoder().decode(data)))))
-        require(record.id == id) { "Not the record it should be" }
+        require(record.id == id && record.f.values.all { STAMP.matches(it.stamp) }) { "Not the record it should be" }
         return record
     }
 }

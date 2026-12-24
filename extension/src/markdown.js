@@ -47,7 +47,8 @@ const FENCE = /^\s*```/
 
 const startsBlock = line => FENCE.test(line) || HEADING.test(line) || RULE.test(line) || /^\s*>/.test(line) || LIST_ITEM.test(line)
 
-function readList(lines, start) {
+// first: the line of the whole text that lines[0] is on
+function readList(lines, start, first) {
   const [, indent, marker] = LIST_ITEM.exec(lines[start])
   const ordered = /\d/.test(marker)
   const list = [ordered ? 'ol' : 'ul', ordered && parseInt(marker, 10) !== 1 ? { start: parseInt(marker, 10) } : {}]
@@ -58,7 +59,7 @@ function readList(lines, start) {
       break
     }
     if (match[1].length > indent.length + 1) {
-      const [nested, next] = readList(lines, i)
+      const [nested, next] = readList(lines, i, first)
       list.at(-1).push(nested)
       i = next
       continue
@@ -68,7 +69,7 @@ function readList(lines, start) {
     }
     const task = /^\[([ xX])\]\s+(.*)$/.exec(match[3])
     list.push(task
-      ? ['li', { class: 'task' }, ['input', { type: 'checkbox', disabled: true, checked: task[1] !== ' ' }], ...inline(task[2])]
+      ? ['li', { class: 'task' }, ['input', { type: 'checkbox', disabled: true, checked: task[1] !== ' ', 'data-line': first + i }], ...inline(task[2])]
       : ['li', {}, ...inline(match[3])])
     i++
     // Lines that belong to the row, written below it
@@ -80,7 +81,7 @@ function readList(lines, start) {
   return [list, i]
 }
 
-export function parseMarkdown(text) {
+export function parseMarkdown(text, first = 0) {
   const lines = text.replaceAll('\r\n', '\n').split('\n')
   const blocks = []
   let i = 0
@@ -104,12 +105,13 @@ export function parseMarkdown(text) {
       i++
     } else if (/^\s*>/.test(line)) {
       const quoted = []
+      const start = first + i
       for (; i < lines.length && /^\s*>/.test(lines[i]); i++) {
         quoted.push(lines[i].replace(/^\s*> ?/, ''))
       }
-      blocks.push(['blockquote', {}, ...parseMarkdown(quoted.join('\n'))])
+      blocks.push(['blockquote', {}, ...parseMarkdown(quoted.join('\n'), start)])
     } else if (LIST_ITEM.test(line)) {
-      const [list, next] = readList(lines, i)
+      const [list, next] = readList(lines, i, first)
       blocks.push(list)
       i = next
     } else {
@@ -127,7 +129,17 @@ export function parseMarkdown(text) {
   return blocks
 }
 
-export function renderMarkdown(text) {
+const TASK_LINE = /^((?:\s*>)*\s*(?:[-*+]|\d{1,9}[.)])\s+\[)[ xX](?=\]\s)/
+
+// The text with the task on this line ticked or not
+export function setTask(text, line, done) {
+  const lines = text.replaceAll('\r\n', '\n').split('\n')
+  lines[line] = lines[line]?.replace(TASK_LINE, `$1${done ? 'x' : ' '}`)
+  return lines[line] === undefined ? text : lines.join('\n')
+}
+
+// onTask(line, done): when a task is ticked. Without it they can't be. key: tells the squares of several texts apart.
+export function renderMarkdown(text, { onTask, key } = {}) {
   const build = node => {
     if (typeof node === 'string') {
       return document.createTextNode(node)
@@ -140,6 +152,15 @@ export function renderMarkdown(text) {
       }
     }
     element.append(...children.map(build))
+    if (attributes.class === 'task') {
+      const box = element.firstChild
+      box.setAttribute('aria-label', element.textContent)
+      box.dataset.key = `${key}-${box.dataset.line}`
+      if (onTask) {
+        box.disabled = false
+        box.addEventListener('change', () => onTask(Number(box.dataset.line), box.checked))
+      }
+    }
     return element
   }
   const fragment = document.createDocumentFragment()

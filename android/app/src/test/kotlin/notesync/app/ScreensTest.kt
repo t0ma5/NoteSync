@@ -418,6 +418,30 @@ class ScreensTest {
     }
 
     @Test
+    fun `tasks in a text, a list pasted into the title, and marked text of another app`() {
+        fill()
+        rule.onNodeWithText("Trip to Tampere").performClick()
+        rule.onNodeWithContentDescription("Hotel").performClick()
+        picture("tasks")
+        assertTrue("- [x] Hotel" in notes.list().first { it.text("title") == "Trip to Tampere" }.text("body"))
+        rule.onNodeWithContentDescription("Tickets").performClick()
+        assertTrue("- [ ] Tickets" in notes.list().first { it.text("title") == "Trip to Tampere" }.text("body"))
+        rule.onNodeWithContentDescription("Back").performClick()
+
+        rule.onNodeWithContentDescription("New note").performClick()
+        rule.onNodeWithText("Checklist").performClick()
+        rule.onNodeWithContentDescription("Title").performTextInput("- Flour\n- [x] Sugar")
+        rule.onNodeWithText("Flour").assertIsDisplayed()
+        rule.onNodeWithText("DONE (1)").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Back").performClick()
+
+        val marked = Intent(Intent.ACTION_PROCESS_TEXT).setClass(app, SaveActivity::class.java).putExtra(Intent.EXTRA_PROCESS_TEXT, " Marked words ")
+        assertTrue(Robolectric.buildActivity(SaveActivity::class.java, marked).create().get().isFinishing)
+        rule.waitForIdle()
+        assertEquals("Marked words" to listOf("saved"), notes.list().first { it.text("body").startsWith("Marked") }.run { text("body") to list("tags") })
+    }
+
+    @Test
     fun `text shared by another app`() {
         fill()
         fun send(text: String) = rule.runOnUiThread {
@@ -500,12 +524,12 @@ class ScreensTest {
     @Test
     fun `the sync state is on disk`() {
         val id = rule.runOnIdle { notes.addNote(TEXT, null).also { notes.startOver("an epoch") } }
-        rule.waitUntil(5_000) { Database(app).use { it.syncState() } == SyncState("an epoch", 0) }
+        rule.waitUntil(5_000) { Database(app).use { it.syncState() } == SyncState("an epoch", 0, restarted = true) }
         rule.runOnIdle { notes.applySync(emptyList(), listOf(notes.get(id)!! to 7L), 7) }
-        rule.waitUntil(5_000) { Database(app).use { it.syncState() } == SyncState("an epoch", 7) }
+        rule.waitUntil(5_000) { Database(app).use { it.syncState() } == SyncState("an epoch", 7, restarted = true) }
         // With shared notes, and without them again
         val shared = rule.runOnIdle { notes.shareNote(id).also { notes.startOver("shared epoch", notes.shares().keys.single()) } }
-        rule.waitUntil(5_000) { Database(app).use { it.syncState() }.shares.values.toList() == listOf(SyncState("shared epoch", 0)) }
+        rule.waitUntil(5_000) { Database(app).use { it.syncState() }.shares.values.toList() == listOf(SyncState("shared epoch", 0, restarted = true)) }
         rule.runOnIdle {
             notes.delete(listOf(shared))
             notes.forgetLeft()

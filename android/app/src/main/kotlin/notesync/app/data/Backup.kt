@@ -26,7 +26,7 @@ private const val ID_BYTES = 20
 private const val TOMATO_PREFIX = "ENC3:"
 private const val ITERATIONS = 310_000
 private val TYPES = mapOf("TYPE_TEXT" to TEXT, "TYPE_CHECKLIST" to CHECKLIST, "TYPE_COUNTER" to COUNTER)
-private val STAMP = Regex("[0-9a-z]{21}")
+internal val STAMP = Regex("[0-9a-z]{21}")
 
 fun needsPassword(text: String) = text.startsWith(TOMATO_PREFIX)
 

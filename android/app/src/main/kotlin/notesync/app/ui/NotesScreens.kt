@@ -30,11 +30,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +50,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import java.io.IOException
+import java.io.OutputStream
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,12 +67,21 @@ import notesync.app.data.Backup
 import notesync.app.data.CHECKLIST
 import notesync.app.data.Imported
 import notesync.app.data.Keys
+import notesync.app.data.MarkdownExport
 import notesync.app.data.Notes
 import notesync.app.data.Sync
 import notesync.app.data.TEXT
 import notesync.app.data.importBackup
 import notesync.app.data.importTomatoBackup
 import notesync.app.data.openTomatoBackup
+
+// Rows that are typed in a list on the first screen and not added yet: id of the note -> text
+val LocalDrafts = staticCompositionLocalOf<SnapshotStateMap<String, String>> { mutableStateMapOf() }
+
+private val DraftsSaver = Saver<SnapshotStateMap<String, String>, HashMap<String, String>>(
+    save = { HashMap(it) },
+    restore = { saved -> mutableStateMapOf<String, String>().apply { putAll(saved) } },
+)
 
 // Short messages at the bottom; a new one replaces the one before
 class Messages(private val scope: CoroutineScope, private val host: SnackbarHostState, private val undoLabel: String) {
@@ -114,10 +128,13 @@ fun NotesScreens(
     var addShared by rememberSaveable { mutableStateOf(false) }
     var shareId by rememberSaveable { mutableStateOf<String?>(null) }
     var startSearch by rememberSaveable { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    // Work that goes on when the app is left, rotated or locked in the middle of it
+    val scope = (LocalContext.current.applicationContext as NotesApp).scope
+    val screen = rememberCoroutineScope()
+    val drafts = rememberSaveable(saver = DraftsSaver) { mutableStateMapOf() }
     val host = remember { SnackbarHostState() }
     val undo = stringResource(R.string.undo)
-    val messages = remember(host, undo) { Messages(scope, host, undo) }
+    val messages = remember(host, undo) { Messages(screen, host, undo) }
     val listState = rememberLazyListState()
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -153,10 +170,14 @@ fun NotesScreens(
         Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
             val context = LocalContext.current
             val pasteNew = {
+                val before = openId
                 scope.launch {
                     context.addImages(notes, null, context.copiedImages(), messages)?.let {
-                        isNew = false
-                        openId = it
+                        // Unless something else was opened meanwhile
+                        if (openId == before) {
+                            isNew = false
+                            openId = it
+                        }
                     }
                 }
                 Unit
@@ -183,7 +204,7 @@ fun NotesScreens(
                 cameFrom = cameFrom.take(last.coerceAtLeast(0))
             }
             val note = openId?.let(notes::get)?.takeIf { it.number("trashed") == 0L }
-            CompositionLocalProvider(LocalOpenNote provides follow) {
+            CompositionLocalProvider(LocalOpenNote provides follow, LocalDrafts provides drafts) {
                 if (note == null) {
                     val files = rememberBackupFiles(notes, sync, messages)
                     ListScreen(notes, listState, messages, files, pasteNew, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, startSearch, { startSearch = false }, now, light, onLight) { id, new ->
@@ -223,10 +244,15 @@ fun NotesScreens(
                     finishNote.value()
                     val withText = if (incoming.text.isBlank()) id else notes.addText(id, incoming.title, incoming.text)
                     onIncoming()
-                    messages.show(added)
+                    val before = openId
                     scope.launch {
                         val target = if (incoming.images.isEmpty()) withText else context.addImages(notes, withText, incoming.images, messages) ?: withText
                         if (target != null) {
+                            messages.show(added)
+                        }
+                        // Unless something else was opened meanwhile
+                        if (target != null && target != openId && openId == before) {
+                            finishNote.value()
                             isNew = false
                             openId = target
                         }
@@ -239,11 +265,11 @@ fun NotesScreens(
 }
 
 // weekly: null = this phone can't
-class BackupFiles(val open: () -> Unit, val save: () -> Unit, val weekly: Boolean?, val onWeekly: () -> Unit)
+class BackupFiles(val open: () -> Unit, val save: () -> Unit, val export: () -> Unit, val weekly: Boolean?, val onWeekly: () -> Unit)
 
-private suspend fun Context.write(uri: Uri, backup: Backup, keys: Keys?): Boolean = withContext(Dispatchers.IO) {
+private suspend fun Context.write(uri: Uri, write: (OutputStream) -> Unit): Boolean = withContext(Dispatchers.IO) {
     try {
-        contentResolver.openOutputStream(uri, "wt")?.buffered()?.use { backup.write(it, keys) } != null
+        contentResolver.openOutputStream(uri, "wt")?.buffered()?.use(write) != null
     } catch (_: IOException) {
         false
     } catch (_: SecurityException) {
@@ -264,7 +290,8 @@ private suspend fun Context.import(uri: Uri, notes: Notes, keys: Keys?): Importe
 private fun rememberBackupFiles(notes: Notes, sync: Sync, messages: Messages): BackupFiles {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
+    // Not that of the list: opening a note must not stop an import
+    val scope = (context.applicationContext as NotesApp).scope
     var locked by remember { mutableStateOf<String?>(null) }
     var otherCode by remember { mutableStateOf<Uri?>(null) }
 
@@ -303,7 +330,16 @@ private fun rememberBackupFiles(notes: Notes, sync: Sync, messages: Messages): B
             val keys = sync.backupKeys()
             scope.launch {
                 val saved = if (keys == null) R.string.backup_saved_plain else R.string.backup_saved
-                messages.show(resources.getString(if (context.write(uri, backup, keys)) saved else R.string.file_failed))
+                messages.show(resources.getString(if (context.write(uri) { backup.write(it, keys) }) saved else R.string.file_failed))
+            }
+        }
+    }
+
+    val export = rememberLauncherForActivityResult(CreateDocument("application/zip")) { uri ->
+        if (uri != null) {
+            val files = MarkdownExport(notes)
+            scope.launch {
+                messages.show(resources.getString(if (context.write(uri, files::write)) R.string.exported else R.string.file_failed))
             }
         }
     }
@@ -326,7 +362,7 @@ private fun rememberBackupFiles(notes: Notes, sync: Sync, messages: Messages): B
         messages.show(resources.getString(if (app.weeklyBackup) R.string.weekly_on else R.string.weekly_off))
     }
     // Any type: file managers often don't know what a .notesync is
-    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("notesync-${LocalDate.now()}.notesync") }, app.weeklyBackup.takeIf { canSaveToDownloads }, onWeekly)
+    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("notesync-${LocalDate.now()}.notesync") }, { export.launch("notesync-${LocalDate.now()}.zip") }, app.weeklyBackup.takeIf { canSaveToDownloads }, onWeekly)
 }
 
 @Composable

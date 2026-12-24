@@ -73,8 +73,10 @@ class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1
         getMeta("epoch")?.ifEmpty { null },
         getMeta("cursor")?.toLong() ?: 0,
         Json.parseToJsonElement(getMeta("shares") ?: "{}").jsonObject.mapValues { (_, state) ->
-            SyncState(state.jsonArray[0].jsonPrimitive.contentOrNull, state.jsonArray[1].jsonPrimitive.long)
+            // The third is not there in 0.1.42 and before
+            SyncState(state.jsonArray[0].jsonPrimitive.contentOrNull, state.jsonArray[1].jsonPrimitive.long, restarted = state.jsonArray.getOrNull(2)?.jsonPrimitive?.boolean == true)
         },
+        getMeta("restarted") == "true",
     )
 
     override fun save(entries: List<Entry>, sync: SyncState?, removed: List<String>) = writer.execute {
@@ -92,10 +94,11 @@ class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1
                 db.delete("entries", "id = ?", arrayOf(id))
             }
             if (sync != null) {
-                val shares = sync.shares.mapValues { (_, state) -> JsonArray(listOf(JsonPrimitive(state.epoch), JsonPrimitive(state.cursor))) }
+                val shares = sync.shares.mapValues { (_, state) -> JsonArray(listOf(JsonPrimitive(state.epoch), JsonPrimitive(state.cursor), JsonPrimitive(state.restarted))) }
                 setMeta(db, "shares", JsonObject(shares).toString())
                 setMeta(db, "epoch", sync.epoch.orEmpty())
                 setMeta(db, "cursor", sync.cursor.toString())
+                setMeta(db, "restarted", sync.restarted.toString())
             }
             db.setTransactionSuccessful()
         } finally {

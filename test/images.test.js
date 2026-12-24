@@ -57,6 +57,11 @@ test('many images come a few at a time, and a new server gets them again', async
   assert.equal(await all(phone), 2)
   assert.equal(phone.images.stored.size, 15)
   server.reset()
+  // The first sync with the new one is cut off after it was recognized
+  const { send } = phone
+  let calls = 0
+  phone.send = body => ++calls === 2 ? Promise.reject(new Error('connection lost')) : send(body)
+  await assert.rejects(sync(phone))
   await all(phone)
   assert.equal(stored(server, server.keys.vault).length, 15)
 })
@@ -91,6 +96,29 @@ test('images of a shared note reach its people and nobody else', async () => {
   assert.deepEqual([await put(new Uint8Array(1_900_001)), await put(new Uint8Array(0))], [413, 400])
   assert.equal((await server.fetch(`/v1/${server.keys.vault}/image/${image}`, { method: 'DELETE', headers: { Authorization: `Bearer ${server.keys.token}` } })).status, 405)
   assert.equal(getField(friend.get(shared), 'title'), 'Trip')
+})
+
+test('an image that can\'t be sent does not hold up the notes, and a new server knows the people again', async () => {
+  const server = await makeServer()
+  const [pc, phone] = [makeDevice(server), makeDevice(server)]
+  await syncTo(server)(pc)
+  const { id: note } = await pc.addNote('text', { title: 'a' })
+  await addImage(pc, note, Uint8Array.of(1))
+  const person = await pc.addPerson('Friend')
+  const slow = async () => { throw new Error('timeout') }
+  await syncWithImages(pc, pc.images, slow)
+  await syncTo(server)(phone)
+  assert.equal(getField(phone.get(note), 'title'), 'a')
+  assert.equal(pc.imageFailures.size, 1)
+  pc.imageFailures.clear()
+
+  server.reset()
+  server.forgetPeople()
+  const friend = await deriveKeys(pc.personKey(person.id))
+  const ask = () => server.send({ epoch: null, since: 0, push: [] }, friend).then(() => true, () => false)
+  assert.equal(await ask(), false)
+  await syncTo(server)(pc)
+  assert.equal(await ask(), true)
 })
 
 test('an image that is missing on the server is not asked for all the time', async () => {

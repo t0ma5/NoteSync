@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { getField, orderBetween } from '../extension/shared/records.js'
+import { encryptRecord } from '../extension/shared/crypto.js'
+import { getField, newId, orderBetween } from '../extension/shared/records.js'
 import { contents, makeDevice, makeServer } from './helpers.js'
 
 async function pair() {
@@ -227,6 +228,62 @@ test('rows added to a note that was deleted for good go too', async () => {
   await syncAll()
   assert.deepEqual(Object.keys(phone.get(row.id).f), ['gone'])
   assert.equal(getField(phone.get(other.id), 'text'), 'kept')
+})
+
+test('what was written into a note that another device shared meanwhile stays', async () => {
+  const { pc, phone, syncAll } = await pair()
+  const text = await pc.addNote('text', { title: 'Trip', body: 'old' })
+  const list = await pc.addNote('checklist', { title: 'Shopping' })
+  await pc.createAll('item', [{ note: list.id, text: 'Milk', order: 'V' }])
+  const quiet = await pc.addNote('text', { title: 'Quiet', body: 'same' })
+  const deleted = await pc.addNote('text', { title: 'Deleted', body: 'x' })
+  await syncAll()
+  await phone.update(text.id, { body: 'written on the train' })
+  await phone.createAll('item', [{ note: list.id, text: 'Bread', order: 'W' }])
+  await phone.update(deleted.id, { body: 'y' })
+  for (const { id } of [text, list, quiet]) {
+    await pc.shareNote(id)
+  }
+  await pc.delete(deleted.id)
+  await syncAll()
+  await syncAll()
+  for (const device of [pc, phone]) {
+    const seen = device.records('note').map(note => [getField(note, 'title'), getField(note, 'body'), device.isShared(note.id),
+      device.records('item').filter(row => getField(row, 'note') === note.id).map(row => getField(row, 'text')).sort().join()])
+    assert.deepEqual(seen.map(note => note.join('|')).sort(), ['Quiet|same|true|', 'Shopping||false|Bread,Milk', 'Shopping||true|Milk', 'Trip|old|true|', 'Trip|written on the train|false|'])
+  }
+})
+
+test('a note that was taken out of the bin elsewhere is not deleted', async () => {
+  const { pc, phone, syncAll } = await pair()
+  const day = 86400_000
+  const { id } = await pc.addNote('text', { title: 'a', trashed: Date.now() - 31 * day })
+  const { id: other } = await pc.addNote('text', { title: 'b', trashed: Date.now() - 31 * day })
+  await syncAll()
+  await phone.update(id, { trashed: 0 })
+  await syncAll()
+  await pc.emptyOldBin()
+  await syncAll()
+  assert.deepEqual(phone.records('note').map(note => note.id), [id])
+  assert.ok(!phone.records('note').some(note => note.id === other))
+})
+
+test('damaged records from someone else change nothing', async () => {
+  const { server, pc, phone, syncAll } = await pair()
+  const { id } = await pc.addNote('text', { title: 'a', body: 'b' })
+  await syncAll()
+  const stamp = pc.clock.now()
+  for (const f of [{ title: null }, { title: ['x'] }, { title: ['x', '~'] }, { title: ['x', stamp, 1] }]) {
+    const broken = { id: newId(), kind: 'note', f }
+    await server.send({ epoch: pc.state.epoch, since: 0, push: [{ id: broken.id, base: 0, data: await encryptRecord(server.keys.encryptKey, broken) }] })
+  }
+  const odd = { id: newId(), kind: 'note', f: { title: [5, stamp], body: [{}, stamp], tags: ['x', stamp], trashed: ['0', stamp], extra: [1, stamp] } }
+  await server.send({ epoch: pc.state.epoch, since: 0, push: [{ id: odd.id, base: 0, data: await encryptRecord(server.keys.encryptKey, odd) }] })
+  assert.equal((await phone.sync()).unreadable, 4)
+  assert.deepEqual(Object.keys(phone.get(odd.id).f), ['extra'])
+  await phone.update(id, { title: 'c' })
+  await syncAll()
+  assert.equal(getField(pc.get(id), 'title'), 'c')
 })
 
 test('a sync without changes is one request', async () => {

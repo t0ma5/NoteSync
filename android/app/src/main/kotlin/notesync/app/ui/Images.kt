@@ -66,6 +66,7 @@ import notesync.app.saveToDownloads
 private const val IN_NOTE = 1080
 private const val LARGE = 2000
 private const val MAX_ZOOM = 6f
+private const val LARGEST_FILE = 50_000_000L
 
 // Whether the clipboard holds an image. What it is gets read only when it is pasted.
 fun Context.hasCopiedImage(): Boolean = clipboard().primaryClipDescription?.let { it.hasMimeType("image/*") && !it.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) } == true
@@ -80,7 +81,9 @@ private suspend fun Context.readImage(uri: Uri): ByteArray? = withContext(Dispat
         return@withContext null
     }
     try {
-        contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        // More than that may not fit into memory
+        val isTooLarge = contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length > LARGEST_FILE } == true
+        if (isTooLarge) null else contentResolver.openInputStream(uri)?.use { it.readBytes() }
     } catch (_: IOException) {
         null
     } catch (_: SecurityException) {

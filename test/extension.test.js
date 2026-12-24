@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import nodeCrypto from 'node:crypto'
+import { writeFileSync } from 'node:fs'
 import { test } from 'node:test'
+import zlib from 'node:zlib'
 import { importBackup, LOCKED, makeBackup, needsPassword, openTomatoBackup } from '../extension/src/backup.js'
-import { parseMarkdown } from '../extension/src/markdown.js'
+import { makeMarkdownFiles, makeZip } from '../extension/src/export.js'
+import { parseMarkdown, setTask } from '../extension/src/markdown.js'
 import { clipToNote, saveClip } from '../extension/src/clip.js'
 import { mergeCopies } from '../extension/shared/engine.js'
 import { keepVersion, PAUSE, readContents } from '../extension/shared/versions.js'
@@ -272,7 +275,7 @@ test('Markdown', () => {
   assert.deepEqual(one('a **b** *c* ~~d~~ `e*`'), ['p', {}, 'a ', ['strong', {}, 'b'], ' ', ['em', {}, 'c'], ' ', ['s', {}, 'd'], ' ', ['code', {}, 'e*']])
   assert.deepEqual(one('one\ntwo'), ['p', {}, 'one', ['br', {}], 'two'])
   assert.deepEqual(one('- a\n  - b\n- [x] c'), ['ul', {}, ['li', {}, 'a', ['ul', {}, ['li', {}, 'b']]],
-    ['li', { class: 'task' }, ['input', { type: 'checkbox', disabled: true, checked: true }], 'c']])
+    ['li', { class: 'task' }, ['input', { type: 'checkbox', disabled: true, checked: true, 'data-line': 2 }], 'c']])
   assert.deepEqual(one('3. x\n4. y'), ['ol', { start: 3 }, ['li', {}, 'x'], ['li', {}, 'y']])
   assert.deepEqual(one('```\n<b>\n```'), ['pre', {}, ['code', {}, '<b>']])
   assert.deepEqual(one('> q'), ['blockquote', {}, ['p', {}, 'q']])
@@ -281,6 +284,53 @@ test('Markdown', () => {
   assert.deepEqual(one('see https://a.fi/x_y_z.'), ['p', {}, 'see ', ['a', { href: 'https://a.fi/x_y_z', target: '_blank', rel: 'noreferrer' }, 'https://a.fi/x_y_z'], '.'])
   assert.deepEqual(one('[x](javascript:alert)'), ['p', {}, '[x](javascript:alert)'])
   assert.deepEqual(one('<script>x</script>'), ['p', {}, '<script>x</script>'])
+})
+
+test('ticking a task in a text', () => {
+  const text = '# Plan\n```\n- [ ] code\n```\n- [ ] one\n  - [x] two\n\n> text\n> 1. [ ] three\n- [ ]\n'
+  const lines = JSON.stringify(parseMarkdown(text)).match(/"data-line":\d+/g).map(part => Number(part.split(':')[1]))
+  assert.deepEqual(lines, [4, 5, 8])
+  assert.equal(setTask(text, 4, true), text.replace('[ ] one', '[x] one'))
+  assert.equal(setTask(text, 5, false), text.replace('[x] two', '[ ] two'))
+  assert.equal(setTask(text, 8, true), text.replace('[ ] three', '[x] three'))
+  // Changed in the meantime
+  assert.equal(setTask(text, 0, true), text)
+  assert.equal(setTask(text, 99, true), text)
+})
+
+test('all notes as Markdown files', async () => {
+  const pc = makeDevice(await makeServer())
+  pc.images = { read: async () => new Uint8Array([1, 2, 3]) }
+  const add = async (type, values, rows = []) => {
+    const { id } = await pc.addNote(type, values)
+    for (const [i, row] of rows.entries()) {
+      await pc.create('item', { note: id, order: 'ABC'[i], ...row })
+    }
+    return id
+  }
+  await add('text', { title: 'gone', trashed: 1 })
+  await add('text', { body: '' })
+  await add('counter', { title: 'CON' }, [{ text: 'Cups', count: 3 }])
+  await add('checklist', { title: 'a/b: "c"?' }, [{ text: 'Milk', done: true }, { text: 'Bread', done: false }])
+  await add('text', { body: '# Trip\nmore' })
+  const trip = await add('text', { title: 'trip', body: 'text', tags: ['a', 'b"c'] })
+  const image = await pc.create('image', { note: trip, type: 'image/png', order: 'V' })
+  const files = await makeMarkdownFiles(pc)
+  const read = bytes => new TextDecoder().decode(bytes)
+  assert.deepEqual(files.filter(([name]) => name.endsWith('.md')).map(([name, bytes]) => [name, read(bytes)]), [
+    ['trip.md', `---\ntags: ["a","b\\"c"]\n---\n\n# trip\n\n![](images/${image.id}.png)\n\ntext\n`],
+    ['Trip 2.md', '# Trip\nmore\n'],
+    ['a b c.md', '# a/b: "c"?\n\n- [x] Milk\n- [ ] Bread\n'],
+    ['CON_.md', '# CON\n\n- Cups: 3\n'],
+    ['Untitled.md', '\n']
+  ])
+  const zip = Buffer.from(await makeZip(files).arrayBuffer())
+  assert.equal(zip.readUInt32LE(14), zlib.crc32(files[0][1]))
+  assert.equal(zip.readUInt16LE(zip.length - 12), files.length)
+  assert.equal(zip.readUInt32LE(zip.readUInt32LE(zip.length - 6)), 0x02014b50)
+  if (process.env.ZIP) {
+    writeFileSync(process.env.ZIP, zip)
+  }
 })
 
 test('Markdown reads odd and long texts quickly', () => {

@@ -30,6 +30,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 
+// The server takes this many people at once
+private const val MAX_PEOPLE = 50
 private const val MAX_PUSH = 100
 private const val MAX_PUSH_CHARS = 1_500_000
 // The server takes no bigger record. One like that waits here and must not hold up the others.
@@ -120,8 +122,6 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
     private val turn = Mutex()
     private var waiting: Job? = null
     private var moreImages: Job? = null
-    // Shared vaults, and null for the own one, that turned out to be new on the server
-    private val restarted = mutableSetOf<String?>()
 
     private class Failure(val wait: Long, val until: Long)
     private val failures = mutableMapOf<String, Failure>()
@@ -178,10 +178,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
     // Returns the id of the new person, or null when the server could not be reached
     suspend fun addPerson(name: String): String? {
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val keys = Keys(key)
-        val tokenHash = MessageDigest.getInstance("SHA-256").digest(keys.token.toByteArray()).toHex()
-        val person = JsonObject(mapOf("vault" to JsonPrimitive(keys.vault), "tokenHash" to JsonPrimitive(tokenHash)))
-        return if (changePeople(add = listOf(person))) notes.addPerson(name, key) else null
+        return if (changePeople(add = listOf(access(Keys(key))))) notes.addPerson(name, key) else null
     }
 
     suspend fun removePerson(id: String): Boolean {
@@ -189,12 +186,28 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         return changePeople(remove = listOf(JsonPrimitive(vault))).also { if (it) notes.update(id, "gone" to true) }
     }
 
+    private fun access(keys: Keys): JsonObject {
+        val tokenHash = MessageDigest.getInstance("SHA-256").digest(keys.token.toByteArray()).toHex()
+        return JsonObject(mapOf("vault" to JsonPrimitive(keys.vault), "tokenHash" to JsonPrimitive(tokenHash)))
+    }
+
+    private suspend fun tellPeople(pairing: Pairing, keys: Keys, add: List<JsonObject>, remove: List<JsonPrimitive>): Boolean {
+        val people = JsonObject(mapOf("add" to JsonArray(add), "remove" to JsonArray(remove)))
+        val answer = transport.send(pairing, keys, JsonObject(mapOf("people" to people)).toString())
+        return Json.parseToJsonElement(answer).jsonObject["people"]?.jsonPrimitive?.booleanOrNull == true
+    }
+
+    // A server that lost its database doesn't know them any more
+    private suspend fun sendPeople(pairing: Pairing, keys: Keys) {
+        for (part in notes.people().mapNotNull { notes.personKey(it.id) }.map { access(Keys(it)) }.chunked(MAX_PEOPLE)) {
+            require(tellPeople(pairing, keys, part, emptyList())) { "Not an answer of the server" }
+        }
+    }
+
     private suspend fun changePeople(add: List<JsonObject> = emptyList(), remove: List<JsonPrimitive> = emptyList()): Boolean = turn.withLock {
         val pairing = pairing() ?: return@withLock false
-        val people = JsonObject(mapOf("add" to JsonArray(add), "remove" to JsonArray(remove)))
         try {
-            val answer = transport.send(pairing, Keys(pairing.vaultKey), JsonObject(mapOf("people" to people)).toString())
-            Json.parseToJsonElement(answer).jsonObject["people"]?.jsonPrimitive?.booleanOrNull == true
+            tellPeople(pairing, Keys(pairing.vaultKey), add, remove)
         } catch (_: IOException) {
             false
         } catch (_: IllegalArgumentException) {
@@ -220,6 +233,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
                 syncAll(pairing, keys, result)
                 store.joined = null
             }
+            notes.emptyOldBin()
             when {
                 result.unreadable > 0 -> Problem.UNREADABLE
                 result.tooLong.isNotEmpty() -> Problem.TOO_LONG
@@ -324,8 +338,13 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
                     continue
                 }
                 left--
-                val status = work(id, notes.imageKeys(id))
-                isStopped = status >= 429
+                val status = try {
+                    work(id, notes.imageKeys(id))
+                } catch (_: IOException) {
+                    // No connection, or too slow for this one. The notes must not wait for it.
+                    0
+                }
+                isStopped = status == 0 || status >= 429
                 if (status == 200) {
                     failures -= id
                 } else {
@@ -363,14 +382,20 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         // Files first, so the others find them as soon as they hear about the image. Before the first sync with a server it
         // is not clear yet whether it is a new one.
         each(unsent().filter { notes.stateOf(notes.spaceOf(it)).epoch != null }, ::upload)
-        restarted.clear()
         exchange(pairing, keys, result)
 
         val images = notes.allImages().map { it.id }
         val (here, missing) = withContext(Dispatchers.IO) { images.partition(files::has) }
         // A new server, or a new code: it has none of them
-        val again = here.filter { notes.spaceOf(it) in restarted }
+        val again = here.filter { notes.stateOf(notes.spaceOf(it)).restarted }
         withContext(Dispatchers.IO) { again.forEach(files::markUnsent) }
+        if (notes.syncState.restarted || notes.syncState.shares.values.any { it.restarted }) {
+            if (result.admin && notes.syncState.restarted) {
+                sendPeople(pairing, keys)
+            }
+            // Only now, so that it is done after all when this was cut off
+            notes.restartDone()
+        }
         each(unsent(), ::upload)
         each(missing, ::download)
         result.imagesLeft = left == 0 && !isStopped
@@ -431,7 +456,6 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         require(epoch.isString) { "No epoch in the answer" }
         if (epoch.content != part.state.epoch) {
             notes.startOver(epoch.content, part.space)
-            restarted += part.space
             settled -= part.space
             return
         }

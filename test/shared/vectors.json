@@ -44,5 +44,6 @@
       "VU"
     ]
   ],
-  "tags": [["call Mika #work and (#home)", ["work", "home"]], ["#Trip-2026 #trip_a #äiti #ışık", ["Trip-2026", "trip_a", "äiti", "ışık"]], ["# Heading\n## Two\nC# a#b https://a.fi/#part #1 # x", []], ["#fff #a1b2c3 #AAAAAA #b2b #dad", ["b2b", "dad"]], ["> said #them\n#me\n```\n#include\n```\n#after", ["me", "after"]], ["#a,#b #c.", ["a", "c"]]]
+  "tags": [["call Mika #work and (#home)", ["work", "home"]], ["#Trip-2026 #trip_a #äiti #ışık", ["Trip-2026", "trip_a", "äiti", "ışık"]], ["# Heading\n## Two\nC# a#b https://a.fi/#part #1 # x", []], ["#fff #a1b2c3 #AAAAAA #b2b #dad", ["b2b", "dad"]], ["> said #them\n#me\n```\n#include\n```\n#after", ["me", "after"]], ["#a,#b #c.", ["a", "c"]]],
+  "rows": [["Milk\n\n Bread ", [["Milk", false], ["Bread", false]]], ["- Milk\n* Bread\n• Eggs\n2. Salt\n3) Oil", [["Milk", false], ["Bread", false], ["Eggs", false], ["Salt", false], ["Oil", false]]], ["- [ ] Milk\r\n- [x] Bread\n[X] Eggs", [["Milk", false], ["Bread", true], ["Eggs", true]]], ["- one line stays", [["- one line stays", false]]], ["2 eggs\n1.5 l milk\n-5 degrees", [["2 eggs", false], ["1.5 l milk", false], ["-5 degrees", false]]], [" \n ", []], ["- a\u2028b\u0085c\n- d", [["a", false], ["b", false], ["c", false], ["d", false]]]]
 }

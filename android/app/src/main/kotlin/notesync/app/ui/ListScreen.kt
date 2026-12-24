@@ -161,6 +161,7 @@ fun ListScreen(
                             onPeople?.let { Choice(R.string.people, action = it) },
                             Choice(R.string.import_backup, divider = true, action = files.open),
                             Choice(R.string.save_backup, action = files.save),
+                            Choice(R.string.export_markdown, action = files.export),
                             files.weekly?.let { Choice(R.string.weekly_backup, it, action = files.onWeekly) },
                             Choice(R.string.app_lock, lock.isOn) {
                                 if (lock.isPossible) {
@@ -340,7 +341,7 @@ private fun PinnedContent(notes: Notes, note: Record) {
                     drawRect(Brush.verticalGradient(listOf(Color.Transparent, background), size.height * 0.6f, size.height))
                 }
             }
-            MarkdownView(note.text("body").take(2000), Modifier.padding(top = 8.dp).then(fade).heightIn(max = PreviewHeight).clipToBounds(), MaterialTheme.typography.bodyMedium)
+            MarkdownView(note.text("body").take(2000), Modifier.padding(top = 8.dp).then(fade).heightIn(max = PreviewHeight).clipToBounds(), MaterialTheme.typography.bodyMedium, notes.ticker(note).takeIf { editable })
         }
         return
     }
@@ -364,9 +365,9 @@ private fun PinnedContent(notes: Notes, note: Record) {
 // Every line becomes a row, and the keyboard stays for the next one
 @Composable
 fun AddField(notes: Notes, noteId: String, modifier: Modifier = Modifier, text: String? = null, onText: ((String) -> Unit)? = null) {
-    var own by rememberSaveable(noteId) { mutableStateOf("") }
-    val value = text ?: own
-    val change = onText ?: { own = it }
+    val drafts = LocalDrafts.current
+    val value = text ?: drafts[noteId].orEmpty()
+    val change = onText ?: { if (it.isEmpty()) drafts.remove(noteId) else drafts[noteId] = it }
     PlainField(
         value,
         {

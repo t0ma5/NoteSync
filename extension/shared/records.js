@@ -54,6 +54,25 @@ export class Clock {
   }
 }
 
+// What the known fields hold. Someone in a shared note could send anything.
+const KINDS_OF_VALUES = [
+  [value => typeof value === 'string', ['type', 'title', 'body', 'text', 'note', 'order', 'repeat', 'conflictOf', 'key', 'name', 'was']],
+  [Number.isFinite, ['created', 'trashed', 'remind', 'count', 'width', 'height', 'size']],
+  [value => typeof value === 'boolean', ['pinned', 'readOnly', 'done', 'gone']],
+  [value => Array.isArray(value) && value.every(tag => typeof tag === 'string'), ['tags']]
+]
+const CHECKS = new Map(KINDS_OF_VALUES.flatMap(([check, names]) => names.map(name => [name, check])))
+
+// A record that came from outside, without fields that hold something they can't. Throws when it isn't one at all.
+export function checkRecord(record) {
+  const fields = Object.entries(record.f)
+  if (!fields.every(([, field]) => Array.isArray(field) && field.length === 2 && typeof field[1] === 'string' && /^[0-9a-z]{21}$/.test(field[1]))) {
+    throw new Error('Not a record')
+  }
+  const f = Object.fromEntries(fields.filter(([name, [value]]) => CHECKS.get(name)?.(value) ?? true))
+  return Object.keys(f).length === fields.length ? record : { ...record, f }
+}
+
 export const getField = (record, name) => record.f[name]?.[0]
 export const isGone = record => getField(record, 'gone') === true
 
@@ -261,3 +280,15 @@ export function tagsIn(text) {
 const FENCED = /```[\s\S]*?(?:```|$)/g
 const HASHTAG = /(?<![^\s(])#(\p{L}[\p{L}\p{N}_-]*)/gu
 const COLOR = /^(?:(?=.*\d)[0-9a-f]{6}|([a-f])\1{2}(?:\1{3})?)$/i
+
+// The rows in a text with one on each line. Several lines are a list from somewhere else: its marks are not part of the
+// rows, and what is ticked there stays ticked.
+export function rowsIn(text) {
+  const lines = text.split(/\r\n|[\r\n\u0085\u2028\u2029]/).map(line => line.trim()).filter(Boolean)
+  return lines.map(line => {
+    const [, box, rest] = lines.length > 1 ? ROW.exec(line) : [null, undefined, line]
+    return { text: rest, done: box !== undefined && box !== ' ' }
+  })
+}
+
+const ROW = /^(?:(?:[-*+•]|\d{1,3}[.)])\s+)?(?:\[([ xX])\]\s+)?(.*)$/

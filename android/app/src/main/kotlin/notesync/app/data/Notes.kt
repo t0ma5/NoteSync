@@ -35,8 +35,12 @@ private val OWN_FIELDS = setOf("pinned", "order", "tags", "trashed", "readOnly",
 // The same key gives the same id on every device, so joining twice is joining once
 private fun shareIdOf(key: ByteArray) = Keys(key).vault.take(20)
 
-// What the server is known by, and how far its changes were read
-data class SyncState(val epoch: String? = null, val cursor: Long = 0, val shares: Map<String, SyncState> = emptyMap())
+// What the server is known by, and how far its changes were read. restarted: it turned out to be new there, and doesn't have
+// its images yet; for the own vault also not its people.
+data class SyncState(val epoch: String? = null, val cursor: Long = 0, val shares: Map<String, SyncState> = emptyMap(), val restarted: Boolean = false)
+
+// What was written here in a note that another device shared meanwhile
+private class Unsent(val note: Record, val content: List<Record>)
 
 interface Storage {
     val images: ImageFiles
@@ -82,10 +86,14 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
 
     init {
         stored.forEach { clock.observe(it.record) }
-        val limit = System.currentTimeMillis() - BIN_DAYS * 24 * 60 * 60 * 1000
-        delete(bin().filter { it.number("trashed") < limit }.map { it.id })
         // Rows that were added on one device while their note was deleted for good on another. Nothing shows them.
         update((records("item") + records("image")).filter { entries[it.text("note")]?.record?.isGone == true }.map { it.id }, "gone" to true)
+    }
+
+    // With a server only right after a sync: the note may have been taken out of the bin on another device
+    fun emptyOldBin() {
+        val limit = System.currentTimeMillis() - BIN_DAYS * 24 * 60 * 60 * 1000
+        delete(bin().filter { it.number("trashed") < limit }.map { it.id })
     }
 
     // Reading
@@ -211,11 +219,12 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
 
     // One row for each line
     fun addRows(noteId: String, text: String) {
-        val value = if (get(noteId)?.text("type") == COUNTER) "count" to 0 else "done" to false
+        val isCounter = get(noteId)?.text("type") == COUNTER
         var last = rows(noteId).lastOrNull()?.text("order").orEmpty()
-        put(text.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { line ->
+        put(rowsIn(text).map { (row, done) ->
             last = orderBetween(last, null)
-            val values = mapOf("note" to noteId, "text" to line, value, "order" to last, "created" to System.currentTimeMillis())
+            val value = if (isCounter) "count" to 0 else "done" to done
+            val values = mapOf("note" to noteId, "text" to row, value, "order" to last, "created" to System.currentTimeMillis())
             Entry(Record(newId(), "item").with(values, clock), space = entries[noteId]?.space)
         })
     }
@@ -308,6 +317,12 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         }
         return listOf(note.text("title"), content).filter { it.isNotEmpty() }.joinToString("\n\n")
     }
+
+    // For the squares of a text: ticks the task on that line
+    fun ticker(note: Record): (Int, Boolean) -> Unit = { line, done -> update(note.id, "body" to setTask(get(note.id)?.text("body").orEmpty(), line, done)) }
+
+    // Text that was marked in another app
+    fun saveText(text: String) = addNote(TEXT, SAVED).also { update(it, "body" to text.trim()) }
 
     // Text from another app, into a note or a new one. Returns the id of the note.
     fun addText(noteId: String?, title: String, text: String): String {
@@ -470,14 +485,57 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     // For another server, or one with a new, empty database: everything here counts as unsent. The base of the texts
     // stays: it still tells which ones were not changed here.
     fun startOver(epoch: String?, space: String? = null) {
-        setState(space, SyncState(epoch))
+        setState(space, SyncState(epoch, restarted = true))
         entries = entries.mapValues { (_, entry) -> if (entry.space == space) entry.copy(seq = 0, dirty = true) else entry }
         save(entries.values.toList(), syncState)
+    }
+
+    // Its images are marked to be sent again, and its people were told
+    fun restartDone() {
+        syncState = syncState.copy(restarted = false, shares = syncState.shares.mapValues { it.value.copy(restarted = false) })
+        save(emptyList(), syncState)
+    }
+
+    // Until their share is here
+    private var waitingUnsent = emptyList<Unsent>()
+
+    // Sharing gives a note a new id and deletes the old one. What was written into the old one here and not sent yet would
+    // go with it.
+    private fun unsentIn(received: List<Pair<Record, Long>>): List<Unsent> = received.filter { (remote) -> remote.isGone }.mapNotNull { (remote) ->
+        val entry = entries[remote.id]?.takeIf { it.space == null && it.record.kind == "note" && !it.record.isGone } ?: return@mapNotNull null
+        val content = rows(remote.id) + imagesOf(remote.id)
+        val body = entry.record.f["body"]
+        val isUnsent = entry.dirty && body != null && body.stamp != entry.base?.stamp || content.any { entries[it.id]?.dirty == true }
+        if (isUnsent) Unsent(entry.record, content) else null
+    }
+
+    // Keeps it as a note of its own once it is clear that the note was shared. One that was deleted stays deleted.
+    private fun keepUnsent(changed: MutableMap<String, Entry>) {
+        val shared = (entries + changed).values.filter(::isActive).mapTo(mutableSetOf()) { it.record.text("was") }
+        val (now, later) = waitingUnsent.partition { it.note.id in shared }
+        for (unsent in now) {
+            val second = Record(newId(), "note").with(unsent.note.f.mapValues { it.value.value } + ("conflictOf" to unsent.note.id), clock)
+            changed[second.id] = Entry(second)
+            for (record in unsent.content) {
+                val entry = changed[record.id] ?: entries.getValue(record.id)
+                if (!entry.record.isGone) {
+                    // New here, so the other device has not moved it
+                    changed[record.id] = entry.copy(record = entry.record.with(mapOf("note" to second.id), clock), dirty = true)
+                } else if (record.kind == "item") {
+                    val row = Record(newId(), "item").with(record.f.mapValues { it.value.value } + ("note" to second.id), clock)
+                    changed[row.id] = Entry(row)
+                }
+            }
+        }
+        waitingUnsent = later
     }
 
     // received: records of the server with their numbers. accepted: what was sent and stored there.
     fun applySync(received: List<Pair<Record, Long>>, accepted: List<Pair<Record, Long>>, cursor: Long, space: String? = null) {
         val changed = mutableMapOf<String, Entry>()
+        if (space == null) {
+            waitingUnsent = waitingUnsent + unsentIn(received)
+        }
         for ((remote, seq) in received) {
             val known = changed[remote.id] ?: entries[remote.id]
             // Someone in a shared note can't reach the others
@@ -493,6 +551,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
             val entry = changed[sent.id] ?: entries.getValue(sent.id)
             changed[sent.id] = entry.copy(seq = seq, base = sent.f["body"], dirty = entry.record != sent)
         }
+        keepUnsent(changed)
         setState(space, stateOf(space).copy(cursor = cursor))
         keepingVersions(changed.values) { entries = entries + changed }
         save(changed.values.toList(), syncState)

@@ -2,11 +2,13 @@ package notesync.app
 
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Base64
+import java.util.zip.ZipInputStream
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
@@ -14,15 +16,11 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import notesync.app.data.Backup
 import notesync.app.data.Block
 import notesync.app.data.CHECKLIST
@@ -35,9 +33,10 @@ import notesync.app.data.Imported
 import notesync.app.data.Inline
 import notesync.app.data.Item
 import notesync.app.data.Keys
+import notesync.app.data.MarkdownExport
 import notesync.app.data.Notes
-import notesync.app.data.Prepared
 import notesync.app.data.PAUSE
+import notesync.app.data.Prepared
 import notesync.app.data.Record
 import notesync.app.data.Storage
 import notesync.app.data.SyncState
@@ -52,9 +51,16 @@ import notesync.app.data.nextTime
 import notesync.app.data.openTomatoBackup
 import notesync.app.data.orderBetween
 import notesync.app.data.parseMarkdown
+import notesync.app.data.rowsIn
+import notesync.app.data.setTask
 import notesync.app.data.tagsIn
 import notesync.app.data.with
 import notesync.app.ui.readQrCode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 const val TOMATO_BACKUP = """{"notes":[
 {"id":5,"title":"Second","value":"# Hi\nthere","type":"TYPE_TEXT","path":"","protectionType":-1,"protectionHash":"","sortOrder":2,"tags":"home, work"},
@@ -107,6 +113,9 @@ class DataTest {
         }
         for ((text, tags) in vectors.getValue("tags").jsonArray.map { it.jsonArray }) {
             assertEquals(tags.jsonArray.map { it.jsonPrimitive.content }, tagsIn(text.jsonPrimitive.content))
+        }
+        for ((text, rows) in vectors.getValue("rows").jsonArray.map { it.jsonArray }) {
+            assertEquals(rows.jsonArray.map { it.jsonArray[0].jsonPrimitive.content to it.jsonArray[1].jsonPrimitive.boolean }, rowsIn(text.jsonPrimitive.content))
         }
         val json = vectors.getValue("recordJson").jsonPrimitive.content
         assertEquals(json, Record.fromJson(Json.parseToJsonElement(json)).toJson().toString())
@@ -237,6 +246,8 @@ class DataTest {
         assertEquals(1, Notes(memory.saved.values.toList(), Clock("device02"), Memory()).bin().size)
         notes.update(id, "trashed" to System.currentTimeMillis() - 31L * 24 * 60 * 60 * 1000)
         val later = Notes(memory.saved.values.toList(), Clock("device02"), Memory())
+        assertEquals(1, later.bin().size)
+        later.emptyOldBin()
         assertTrue(later.bin().isEmpty() && later.records("item").isEmpty())
         notes.delete(listOf(id))
         notes.update(row, "text" to "changed later")
@@ -400,7 +411,7 @@ class DataTest {
         )
         assertEquals(Block.Paragraph(listOf(text("one"), text("\n"), text("two"))), one("one\ntwo"))
         assertEquals(
-            Block.Items(null, listOf(Item(listOf(text("a")), nested = listOf(Block.Items(null, listOf(Item(listOf(text("b"))))))), Item(listOf(text("c")), true))),
+            Block.Items(null, listOf(Item(listOf(text("a")), nested = listOf(Block.Items(null, listOf(Item(listOf(text("b"))))))), Item(listOf(text("c")), true, line = 2))),
             one("- a\n  - b\n- [x] c"),
         )
         assertEquals(Block.Items(3, listOf(Item(listOf(text("x"))), Item(listOf(text("y"))))), one("3. x\n4. y"))
@@ -411,6 +422,55 @@ class DataTest {
         assertEquals(Block.Paragraph(listOf(text("see "), Inline.Link(link, listOf(text(link))), text("."))), one("see $link."))
         assertEquals(Block.Paragraph(listOf(text("[x](javascript:alert)"))), one("[x](javascript:alert)"))
         assertEquals(Block.Paragraph(listOf(text("snake_case_name"))), one("snake_case_name"))
+    }
+
+    @Test
+    fun `ticking a task in a text`() {
+        val text = "# Plan\n```\n- [ ] code\n```\n- [ ] one\n  - [x] two\n\n> text\n> 1. [ ] three\n- [ ]\n"
+        fun linesOf(blocks: List<Block>): List<Int> = blocks.flatMap { block ->
+            when (block) {
+                is Block.Items -> block.items.flatMap { listOfNotNull(it.line) + linesOf(it.nested) }
+                is Block.Quote -> linesOf(block.content)
+                else -> emptyList()
+            }
+        }
+        assertEquals(listOf(4, 5, 8), linesOf(parseMarkdown(text)))
+        assertEquals(text.replace("[ ] one", "[x] one"), setTask(text, 4, true))
+        assertEquals(text.replace("[x] two", "[ ] two"), setTask(text, 5, false))
+        assertEquals(text.replace("[ ] three", "[x] three"), setTask(text, 8, true))
+        assertEquals(text, setTask(text, 0, true))
+        assertEquals(text, setTask(text, 99, true))
+    }
+
+    @Test
+    fun `all notes as Markdown files`() {
+        notes.update(notes.addNote(TEXT, null), "title" to "gone", "trashed" to 1)
+        notes.addNote(TEXT, null)
+        val cups = notes.addNote(COUNTER, null)
+        notes.update(cups, "title" to "CON")
+        notes.addRows(cups, "Cups")
+        notes.update(notes.rows(cups).single().id, "count" to 3)
+        val list = notes.addNote(CHECKLIST, null)
+        notes.update(list, "title" to "a/b: \"c\"?")
+        notes.addRows(list, "[x] Milk\n[ ] Bread")
+        notes.update(notes.addNote(TEXT, null), "body" to "# Trip\nmore")
+        notes.update(notes.addNote(TEXT, null), "title" to "trip", "body" to "text", "tags" to listOf("a", "b\"c"))
+        val out = ByteArrayOutputStream()
+        MarkdownExport(notes).write(out)
+        val files = mutableListOf<Pair<String, String>>()
+        ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { zip ->
+            generateSequence { zip.nextEntry }.forEach { files += it.name to zip.readBytes().decodeToString() }
+        }
+        assertEquals(
+            listOf(
+                "trip.md" to "---\ntags: [\"a\",\"b\\\"c\"]\n---\n\n# trip\n\ntext\n",
+                "Trip 2.md" to "# Trip\nmore\n",
+                "a b c.md" to "# a/b: \"c\"?\n\n- [x] Milk\n- [ ] Bread\n",
+                "CON_.md" to "# CON\n\n- Cups: 3\n",
+                "Untitled.md" to "\n",
+            ),
+            files,
+        )
     }
 
     @Test(timeout = 20_000)

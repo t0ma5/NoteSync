@@ -21,8 +21,8 @@ sealed interface Block {
     data class Items(val start: Int?, val items: List<Item>) : Block
 }
 
-// done: null = a plain list item, not a task
-data class Item(val content: List<Inline>, val done: Boolean? = null, val nested: List<Block.Items> = emptyList())
+// done: null = a plain list item, not a task. line: where a task is in the text.
+data class Item(val content: List<Inline>, val done: Boolean? = null, val nested: List<Block.Items> = emptyList(), val line: Int? = null)
 
 private class Pattern(regex: String, val make: (MatchResult) -> Inline) {
     val regex = Regex(regex)
@@ -88,7 +88,8 @@ private operator fun Regex.contains(line: String) = containsMatchIn(line)
 private fun startsBlock(line: String) = line in FENCE || line in HEADING || isRule(line) || line in QUOTE || line in LIST_ITEM
 private fun lineBreak() = Inline.Text("\n")
 
-private fun readList(lines: List<String>, start: Int): Pair<Block.Items, Int> {
+// first: the line of the whole text that lines[0] is on
+private fun readList(lines: List<String>, start: Int, first: Int): Pair<Block.Items, Int> {
     val (indent, marker) = LIST_ITEM.find(lines[start])!!.destructured
     val ordered = marker[0].isDigit()
     val items = mutableListOf<Item>()
@@ -100,7 +101,7 @@ private fun readList(lines: List<String>, start: Int): Pair<Block.Items, Int> {
             break
         }
         if (itemIndent.length > indent.length + 1) {
-            val (nested, next) = readList(lines, i)
+            val (nested, next) = readList(lines, i, first)
             items[items.lastIndex] = items.last().let { it.copy(nested = it.nested + nested) }
             i = next
             continue
@@ -110,6 +111,7 @@ private fun readList(lines: List<String>, start: Int): Pair<Block.Items, Int> {
         }
         val task = TASK.find(itemText)
         val content = readInline(task?.groupValues?.get(2) ?: itemText).toMutableList()
+        val line = (first + i).takeIf { task != null }
         i++
         // Lines that belong to the row, written below it
         while (i < lines.size && lines[i].isNotBlank() && !startsBlock(lines[i]) && lines[i][0].isWhitespace()) {
@@ -117,12 +119,18 @@ private fun readList(lines: List<String>, start: Int): Pair<Block.Items, Int> {
             content += readInline(lines[i].trim())
             i++
         }
-        items += Item(content, task?.let { it.groupValues[1] != " " })
+        items += Item(content, task?.let { it.groupValues[1] != " " }, line = line)
     }
     return Block.Items(if (ordered) marker.dropLast(1).toInt() else null, items) to i
 }
 
-fun parseMarkdown(text: String): List<Block> {
+private val TASK_LINE = Regex("""^((?:\s*>)*\s*(?:[-*+]|\d{1,9}[.)])\s+\[)[ xX](?=\]\s)""")
+
+// The text with the task on this line ticked or not
+fun setTask(text: String, line: Int, done: Boolean): String =
+    text.lines().mapIndexed { i, it -> if (i == line) TASK_LINE.replace(it) { found -> found.groupValues[1] + if (done) "x" else " " } else it }.joinToString("\n")
+
+fun parseMarkdown(text: String, first: Int = 0): List<Block> {
     val lines = text.lines()
     val blocks = mutableListOf<Block>()
     var i = 0
@@ -146,11 +154,11 @@ fun parseMarkdown(text: String): List<Block> {
             }
             line in QUOTE -> {
                 val quoted = lines.drop(i).takeWhile { it in QUOTE }
+                blocks += Block.Quote(parseMarkdown(quoted.joinToString("\n") { it.replaceFirst(QUOTE_MARK, "") }, first + i))
                 i += quoted.size
-                blocks += Block.Quote(parseMarkdown(quoted.joinToString("\n") { it.replaceFirst(QUOTE_MARK, "") }))
             }
             line in LIST_ITEM -> {
-                val (list, next) = readList(lines, i)
+                val (list, next) = readList(lines, i, first)
                 blocks += list
                 i = next
             }
