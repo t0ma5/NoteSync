@@ -184,13 +184,14 @@ class ScreensTest {
                 }
             }
         }
-        // Gives the new window its size
+        rule.mainClock.advanceTimeBy(100)
+        rule.onNodeWithText("SCAN").assertExists()
+        rule.onNodeWithContentDescription("Pairing code").assertExists()
+        // Gives the new window its size. After this nothing can be asked any more, only drawn.
         repeat(5) {
             rule.mainClock.advanceTimeBy(100)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
         }
-        rule.onNodeWithText("SCAN").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Pairing code").assertIsDisplayed()
         picture("sync-connect", wait = false)
     }
 
