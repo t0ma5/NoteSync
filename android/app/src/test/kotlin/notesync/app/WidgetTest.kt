@@ -1,9 +1,11 @@
 package notesync.app
 
+import android.app.PendingIntent
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -167,8 +169,15 @@ class WidgetTest {
                 frame.layout(0, 0, 640, 420)
                 run(100)
             }
-            frame.findViewById<ListView>(R.id.widget_rows).getChildAt(0).findViewById<View>(view).performClick()
-            return shadowOf(app).nextStartedActivity.also { Robolectric.buildActivity(TapActivity::class.java, it).create() }
+            // The imitated Android sends no taps from widgets, so this puts together what a launcher would send
+            val rows = frame.findViewById<ListView>(R.id.widget_rows)
+            val own = rows.getChildAt(0).findViewById<View>(view)
+            assertTrue(own.hasOnClickListeners())
+            val intent = Intent(shadowOf(rows.tag as PendingIntent).savedIntent)
+            intent.fillIn(own.getTag(Resources.getSystem().getIdentifier("fillInIntent", "id", "android")) as Intent, 0)
+            assertEquals(TapActivity::class.java.name, intent.component!!.className)
+            assertTrue(Robolectric.buildActivity(TapActivity::class.java, intent).create().get().isFinishing)
+            return intent
         }
         assertEquals(row, tap(R.id.widget_row_box).getStringExtra("row"))
         run()
