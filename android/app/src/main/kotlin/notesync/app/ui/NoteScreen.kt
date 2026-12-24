@@ -123,7 +123,7 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
         notes.addRows(id, newRow)
         newRow = ""
         notes.deleteIfEmpty(id)
-        notes.get(id)?.let { notes.renameLinks(firstTitle, it.text("title")) }
+        notes.renameLinks(firstTitle, notes.get(id)?.text("title").orEmpty())
     }
     val close = {
         finishNow()

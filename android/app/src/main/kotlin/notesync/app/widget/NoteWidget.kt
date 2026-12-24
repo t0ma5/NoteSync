@@ -174,6 +174,7 @@ private fun plain(content: List<Inline>): String = content.joinToString("") {
     when (it) {
         is Inline.Text -> it.text
         is Inline.Code -> it.text
+        is Inline.NoteLink -> it.name
         is Inline.Bold -> plain(it.content)
         is Inline.Italic -> plain(it.content)
         is Inline.Struck -> plain(it.content)

@@ -223,6 +223,8 @@ header {
 #viewer::backdrop { background: rgb(0 0 0 / 80%); }
 #viewer img { display: block; max-width: 100%; max-height: calc(100vh - 100px); margin: 0 auto 12px; object-fit: contain; }
 
+#question select { font: inherit; }
+
 /* Menu, question, message */
 
 .menu { position: fixed; inset: auto; margin: 0; min-width: 170px; padding: 6px 0; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 13px; }
