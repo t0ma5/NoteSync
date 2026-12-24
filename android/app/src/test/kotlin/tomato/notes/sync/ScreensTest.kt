@@ -3,6 +3,10 @@ package tomato.notes.sync
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.inspector.WindowInspector
+import androidx.activity.compose.setContent
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -39,6 +43,9 @@ import tomato.notes.sync.data.SyncState
 import tomato.notes.sync.data.TEXT
 import tomato.notes.sync.data.importBackup
 import tomato.notes.sync.data.with
+import tomato.notes.sync.ui.Messages
+import tomato.notes.sync.ui.NotesTheme
+import tomato.notes.sync.ui.SyncBox
 
 // Runs the real app without a phone, and saves pictures of it in build/screenshots
 @RunWith(RobolectricTestRunner::class)
@@ -54,9 +61,12 @@ class ScreensTest {
     @Before
     fun waitForNotes() = rule.waitUntil(10_000) { app.notes != null }
 
-    private fun picture(name: String) {
+    private fun picture(name: String, wait: Boolean = true) {
         val file = File(System.getProperty("screenshots")!!, "$name.png").apply { parentFile!!.mkdirs() }
-        rule.runOnIdle {
+        if (wait) {
+            rule.waitForIdle()
+        }
+        rule.runOnUiThread {
             // The window in front, for example a menu
             val view = WindowInspector.getGlobalWindowViews().last()
             val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
@@ -162,14 +172,19 @@ class ScreensTest {
     // imitated Android never comes to rest. Reading codes and connecting are in SyncTest.
     @Test
     fun `the pairing window`() {
-        fill()
-        rule.onNodeWithContentDescription("Menu").performClick()
         rule.mainClock.autoAdvance = false
-        rule.onNodeWithText("Sync").performClick()
+        rule.runOnUiThread {
+            rule.activity.setContent {
+                NotesTheme(false) {
+                    val scope = rememberCoroutineScope()
+                    SyncBox(app.sync!!, scope, remember { Messages(scope, SnackbarHostState(), "") }) {}
+                }
+            }
+        }
         rule.mainClock.advanceTimeBy(1_000)
         rule.onNodeWithText("SCAN").assertIsDisplayed()
         rule.onNodeWithContentDescription("Pairing code").assertIsDisplayed()
-        picture("sync-connect")
+        picture("sync-connect", wait = false)
     }
 
     @Test
