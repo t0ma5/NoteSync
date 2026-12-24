@@ -50,6 +50,8 @@ its own. Its code is like a pairing code, but starts with `TNS1`.
 - `pinned`, `order`, `tags`, `trashed`, `readOnly`, `remind` and `repeat` of the note are not in the shared vault. Each person has them in
   their `share` record.
 - Sharing moves a note: the note, its rows and images get new ids in the shared vault, the old ones become `gone`.
+  A device that has unsent changes in the old note keeps its version as a note of its own once it has the `share` record with
+  that `was`.
 - Deleting a shared note empties `key` in the own `share` record, and the devices forget the note. The others keep it.
 - When both sides changed the same lines of a text, the version that loses becomes a note in the own vault of whoever
   finds out.
@@ -64,6 +66,9 @@ A device never makes a stamp lower than one it has already seen.
 
 - For each field the higher stamp wins. The order in which changes arrive doesn't matter.
 - `gone` always wins.
+- A note is deleted for good after 30 days in the bin, by a device with a server only right after a sync: another one may have
+  taken it out.
+- A record that is no list of `[value, stamp]` is skipped. The extension also skips single fields with the wrong type.
 - `body` is special, so no text gets lost. When two devices changed it since they last agreed, the device that finds out
   merges line by line. If both changed the same lines, the later version stays and the earlier one becomes a note
   of its own with `conflictOf`.
@@ -119,7 +124,7 @@ is also `Share: <shared vault>.<its token>`. `404`: not there (yet). A push of a
 the server deletes the file.
 
 A device sends its files before the records, at most 6 files in one sync, and gets the ones it is missing after it. With a
-new `epoch` it sends all files again.
+new `epoch` it sends all files again, and the admin adds the people again.
 
 ## Backup files
 

@@ -11,7 +11,7 @@ val signing = rootProject.file("keystore.properties").takeIf { it.exists() }?.le
 
 android {
     namespace = "notesync.app"
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "notesync.app"
