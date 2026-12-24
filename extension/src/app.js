@@ -784,8 +784,8 @@ $('menu').append(icon('menu'))
 $('new').append(icon('plus'))
 $('menu').addEventListener('click', async () => openMenu($('menu'), await mainMenu()))
 $('new').addEventListener('click', () => openMenu($('new'), [
+  ['Note', () => createNote('text')],
   ['Checklist', () => createNote('checklist')],
-  ['Text note', () => createNote('text')],
   ['Counter', () => createNote('counter')]
 ]))
 $('file').addEventListener('change', () => $('file').files[0] && readBackup($('file').files[0]))

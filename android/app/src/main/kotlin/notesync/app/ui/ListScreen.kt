@@ -133,7 +133,7 @@ fun ListScreen(
                 IconAction(R.drawable.ic_search, stringResource(R.string.search), { words = "" })
                 if (!inBin) {
                     MenuAction(R.drawable.ic_add, stringResource(R.string.new_note)) {
-                        listOf(R.string.checklist to CHECKLIST, R.string.text_note to TEXT, R.string.counter to COUNTER).map { (name, type) ->
+                        listOf(R.string.text_note to TEXT, R.string.checklist to CHECKLIST, R.string.counter to COUNTER).map { (name, type) ->
                             Choice(name) { onOpen(notes.addNote(type, tag), true) }
                         } + listOfNotNull(Choice(R.string.paste_image, divider = true, action = onPaste).takeIf { context.hasCopiedImage() })
                     }
