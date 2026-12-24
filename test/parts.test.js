@@ -46,7 +46,7 @@ test('fixed values', async () => {
     pairingCode: await makePairingCode('https://notes.example.com', vaultKey),
     orders: [['', null], ['V', null], ['z', null], ['', 'V'], ['', '1'], ['V', 'W'], ['V', 'VV']].map(([a, b]) => [a, b, orderBetween(a, b)])
   }
-  const file = new URL('./vectors.json', import.meta.url)
+  const file = new URL('./shared/vectors.json', import.meta.url)
   if (!existsSync(file)) {
     writeFileSync(file, JSON.stringify(actual, null, 2) + '\n')
   }

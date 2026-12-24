@@ -1,0 +1,85 @@
+package tomato.notes.sync.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import java.util.concurrent.Executors
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+
+// One row per record, as JSON. Everything is read once at the start, so there is nothing to query.
+class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1), Storage {
+    // One thread, so changes are written in the order they were made
+    private val writer = Executors.newSingleThreadExecutor()
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE entries (id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE meta (name TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    fun load(): List<Entry> = readableDatabase.rawQuery("SELECT data FROM entries", null).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) {
+                add(decode(cursor.getString(0)))
+            }
+        }
+    }
+
+    // Tells this device's changes from those of the others
+    fun device(): String {
+        readableDatabase.rawQuery("SELECT value FROM meta WHERE name = 'device'", null).use { cursor ->
+            if (cursor.moveToFirst()) {
+                return cursor.getString(0)
+            }
+        }
+        return newDeviceId().also { id ->
+            writableDatabase.insertOrThrow("meta", null, ContentValues().apply {
+                put("name", "device")
+                put("value", id)
+            })
+        }
+    }
+
+    override fun save(entries: List<Entry>) = writer.execute {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (entry in entries) {
+                val values = ContentValues().apply {
+                    put("id", entry.record.id)
+                    put("data", encode(entry))
+                }
+                db.insertWithOnConflict("entries", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun encode(entry: Entry) = JsonObject(
+        mapOf(
+            "record" to entry.record.toJson(),
+            "seq" to JsonPrimitive(entry.seq),
+            "dirty" to JsonPrimitive(entry.dirty),
+            "base" to (entry.base?.let { JsonArray(listOf(it.value, JsonPrimitive(it.stamp))) } ?: JsonNull),
+        )
+    ).toString()
+
+    private fun decode(text: String): Entry {
+        val json = Json.parseToJsonElement(text).jsonObject
+        val base = (json["base"] as? JsonArray)?.let { Field(it[0], it[1].jsonPrimitive.content) }
+        return Entry(Record.fromJson(json.getValue("record")), json.getValue("seq").jsonPrimitive.long, json.getValue("dirty").jsonPrimitive.boolean, base)
+    }
+}

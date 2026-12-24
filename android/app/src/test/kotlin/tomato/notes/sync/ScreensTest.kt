@@ -1,0 +1,193 @@
+package tomato.notes.sync
+
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import tomato.notes.sync.data.CHECKLIST
+import tomato.notes.sync.data.Database
+import tomato.notes.sync.data.Notes
+import tomato.notes.sync.data.TEXT
+import tomato.notes.sync.data.importBackup
+
+// Runs the real app without a phone, and saves pictures of it in build/screenshots
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w400dp-h800dp-xhdpi")
+class ScreensTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    private val app get() = rule.activity.application as NotesApp
+    private val notes: Notes get() = app.notes!!
+
+    @Before
+    fun waitForNotes() = rule.waitUntil(10_000) { app.notes != null }
+
+    private fun picture(name: String) {
+        rule.waitForIdle()
+        val file = File(System.getProperty("screenshots")!!, "$name.png").apply { parentFile!!.mkdirs() }
+        val image = rule.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap()
+        file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun fill() = rule.runOnIdle {
+        val trip = notes.addNote(TEXT, "travel")
+        val text = "# Plan\nTrain at **9:05**, see [timetable](https://example.com)\n\n- [x] Tickets\n- [ ] Hotel\n  - near the station\n\n> Bring an umbrella\n\n`code` and ~~old~~ *new*"
+        notes.update(trip, "title" to "Trip to Tampere", "body" to text)
+        importBackup(notes, TOMATO_BACKUP)
+        val work = notes.addNote(CHECKLIST, "work")
+        notes.update(work, "title" to "Work")
+        notes.addRows(work, "Send invoice\nBook the meeting room for the first week of January\nCall Mika\nÄäkköset ja ğüşı")
+    }
+
+    private fun titles() = notes.list().map { it.text("title") }
+
+    @Test
+    fun `a new checklist`() {
+        rule.onNodeWithText("NO NOTES YET").assertIsDisplayed()
+        picture("empty")
+        rule.onNodeWithText("NEW CHECKLIST").performClick()
+        rule.onNodeWithContentDescription("Title").performTextInput("Shopping")
+        rule.onNodeWithContentDescription("Add a row").performTextInput("Milk")
+        rule.onNodeWithContentDescription("Add a row").performImeAction()
+        rule.onNodeWithContentDescription("Add a row").performTextInput("Bread\nEggs\n")
+        rule.onNode(hasContentDescription("Milk")).performClick()
+        rule.onNodeWithText("DONE (1)").assertIsDisplayed()
+        // Neither of these is confirmed before going back
+        rule.onNodeWithContentDescription("Add a row").performTextInput("Butter")
+        rule.onNodeWithContentDescription("Tags, with commas").performTextInput("home, #food")
+        picture("checklist")
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("3 OPEN").assertIsDisplayed()
+        val id = notes.list().single().id
+        assertEquals(listOf("Milk", "Bread", "Eggs", "Butter"), notes.rows(id).map { it.text("text") })
+        assertEquals(listOf("food", "home"), notes.tags())
+        // It is on disk too
+        rule.waitUntil(5_000) { Database(app).use { it.load() }.map { it.record }.toSet() == notes.allRecords().toSet() }
+    }
+
+    @Test
+    fun `a new note left empty is not kept`() {
+        rule.onNodeWithText("NEW CHECKLIST").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("NO NOTES YET").assertIsDisplayed()
+    }
+
+    @Test
+    fun `list, tags, search, bin and light theme`() {
+        fill()
+        picture("list")
+        rule.onNode(hasContentDescription("Bread")).performClick()
+        rule.waitForIdle()
+        assertTrue(notes.rows(notes.list().first().id).all { it.flag("done") })
+        rule.onNodeWithText("WORK").performClick()
+        rule.onNodeWithText("Shopping").assertDoesNotExist()
+        rule.onNodeWithText("ALL").performClick()
+        rule.onNodeWithContentDescription("Search").performClick()
+        rule.onNode(hasSetTextAction() and hasContentDescription("Search")).performTextInput("umbrella")
+        rule.onNodeWithText("Trip to Tampere").assertIsDisplayed()
+        rule.onNodeWithText("Work").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Close search").performClick()
+
+        rule.onNodeWithText("Work").performTouchInput { swipeLeft() }
+        rule.waitUntil { notes.bin().size == 1 }
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitUntil { notes.bin().isEmpty() }
+        rule.onNodeWithText("Cups").performTouchInput { swipeLeft() }
+        rule.waitUntil { notes.bin().size == 1 }
+        rule.onNodeWithContentDescription("Menu").performClick()
+        picture("menu")
+        rule.onNodeWithText("Bin").performClick()
+        picture("bin")
+        rule.onNodeWithText("DELETE").performClick()
+        picture("question")
+        rule.onAllNodesWithText("DELETE").onLast().performClick()
+        rule.onNodeWithText("THE BIN IS EMPTY").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Light theme").performClick()
+        picture("light")
+    }
+
+    @Test
+    fun `a text note is read formatted and edited plain`() {
+        fill()
+        rule.onNodeWithText("Trip to Tampere").performClick()
+        picture("text")
+        rule.onNodeWithText("EDIT").performClick()
+        rule.onNode(hasSetTextAction() and hasText("# Plan", substring = true)).performTextInput("New ")
+        picture("text-edit")
+        rule.onNodeWithText("VIEW").performClick()
+        rule.waitForIdle()
+        assertTrue(notes.list().single { it.text("title") == "Trip to Tampere" }.text("body").contains("New "))
+    }
+
+    @Test
+    fun `rows move by their handle and leave with a swipe`() {
+        fill()
+        rule.onNodeWithText("Work").performClick()
+        val id = notes.list().single { it.text("title") == "Work" }.id
+        fun rows() = notes.rows(id).map { it.text("text").take(4) }
+        assertEquals(listOf("Send", "Book", "Call", "Ääkk"), rows())
+        val density = rule.density.density
+        rule.onNodeWithText("Send invoice").performTouchInput {
+            down(center.copy(x = 372 * density - 54 * density))
+            repeat(40) {
+                moveBy(androidx.compose.ui.geometry.Offset(0f, 4 * density))
+                advanceEventTime(16)
+            }
+        }
+        picture("dragging")
+        rule.onNodeWithText("Send invoice").performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals("Send", rows()[2])
+        rule.onNodeWithText("Call Mika").performTouchInput { swipeLeft() }
+        rule.waitUntil { rows().size == 3 }
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitUntil { rows().size == 4 }
+    }
+
+    @Test
+    fun `notes move after a long press`() {
+        fill()
+        assertEquals(listOf("Shopping", "Work", "Trip to Tampere", "Second", "Cups", "Broken"), titles())
+        val density = rule.density.density
+        rule.onNodeWithText("Work").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            repeat(25) {
+                moveBy(androidx.compose.ui.geometry.Offset(0f, 4 * density))
+                advanceEventTime(16)
+            }
+            up()
+        }
+        rule.waitForIdle()
+        assertEquals("Work", titles()[3])
+        assertEquals("Shopping", titles()[0])
+    }
+}

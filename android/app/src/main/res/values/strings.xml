@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Notes</string>
+
+    <string name="notes">Notes</string>
+    <string name="bin">Bin</string>
+    <string name="search">Search</string>
+    <string name="close_search">Close search</string>
+    <string name="new_note">New note</string>
+    <string name="menu">Menu</string>
+    <string name="back">Back</string>
+    <string name="all">All</string>
+    <string name="untitled">Untitled</string>
+    <string name="done">Done</string>
+    <string name="done_count">Done (%1$d)</string>
+    <string name="open_count">%1$d open</string>
+    <string name="no_notes">No notes yet</string>
+    <string name="nothing_found">Nothing found</string>
+    <string name="bin_empty">The bin is empty</string>
+
+    <string name="checklist">Checklist</string>
+    <string name="text_note">Text note</string>
+    <string name="counter">Counter</string>
+    <string name="new_checklist">New checklist</string>
+
+    <string name="import_short">Import</string>
+    <string name="import_backup">Import backup</string>
+    <string name="save_backup">Save backup</string>
+    <string name="light_theme">Light theme</string>
+    <string name="empty_bin">Empty bin</string>
+
+    <string name="title">Title</string>
+    <string name="write">Write</string>
+    <string name="text">Text</string>
+    <string name="add">Add</string>
+    <string name="add_row">Add a row</string>
+    <string name="row">Row</string>
+    <string name="tags">Tags, with commas</string>
+    <string name="view">View</string>
+    <string name="edit">Edit</string>
+    <string name="pin">Pin</string>
+    <string name="unpin">Unpin</string>
+    <string name="copy_text">Copy text</string>
+    <string name="read_only">Read only</string>
+    <string name="uncheck_all">Uncheck all</string>
+    <string name="delete_done">Delete done rows</string>
+    <string name="delete">Delete</string>
+    <string name="restore">Restore</string>
+    <string name="move">Drag to move</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="one_less">One less: %1$s</string>
+    <string name="one_more">One more: %1$s</string>
+    <string name="conflict_note">This note was changed on two devices at once. This is the earlier version.</string>
+    <string name="read_only_note">Read only. You can change that in the menu.</string>
+
+    <string name="cancel">Cancel</string>
+    <string name="undo">Undo</string>
+    <string name="delete_forever">Delete for good?</string>
+    <string name="delete_one">“%1$s” will be gone for good.</string>
+    <plurals name="delete_many">
+        <item quantity="one">%1$d note will be gone for good.</item>
+        <item quantity="other">%1$d notes will be gone for good.</item>
+    </plurals>
+    <plurals name="delete_rows">
+        <item quantity="one">%1$d row will be gone for good.</item>
+        <item quantity="other">%1$d rows will be gone for good.</item>
+    </plurals>
+    <string name="moved_to_bin">Moved to the bin</string>
+    <string name="row_deleted">Row deleted</string>
+    <string name="copied">Copied</string>
+    <string name="password">Password</string>
+    <string name="password_text">This backup is encrypted. Type its password.</string>
+    <string name="wrong_password">Wrong password, or the file is damaged</string>
+    <string name="not_a_backup">This file is not a backup</string>
+    <string name="nothing_new">Nothing new in this backup</string>
+    <plurals name="imported">
+        <item quantity="one">%1$d note imported</item>
+        <item quantity="other">%1$d notes imported</item>
+    </plurals>
+    <string name="backup_saved">Backup saved</string>
+    <string name="file_failed">The file could not be opened</string>
+</resources>

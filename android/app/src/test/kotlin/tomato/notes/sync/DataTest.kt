@@ -1,0 +1,227 @@
+package tomato.notes.sync
+
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import tomato.notes.sync.data.Block
+import tomato.notes.sync.data.CHECKLIST
+import tomato.notes.sync.data.COUNTER
+import tomato.notes.sync.data.Clock
+import tomato.notes.sync.data.Entry
+import tomato.notes.sync.data.Inline
+import tomato.notes.sync.data.Item
+import tomato.notes.sync.data.Notes
+import tomato.notes.sync.data.Record
+import tomato.notes.sync.data.Storage
+import tomato.notes.sync.data.TEXT
+import tomato.notes.sync.data.importBackup
+import tomato.notes.sync.data.makeBackup
+import tomato.notes.sync.data.mergeRecords
+import tomato.notes.sync.data.needsPassword
+import tomato.notes.sync.data.newDeviceId
+import tomato.notes.sync.data.openTomatoBackup
+import tomato.notes.sync.data.orderBetween
+import tomato.notes.sync.data.parseMarkdown
+import tomato.notes.sync.data.with
+
+const val TOMATO_BACKUP = """{"notes":[
+{"id":5,"title":"Second","value":"# Hi\nthere","type":"TYPE_TEXT","path":"","protectionType":-1,"protectionHash":"","sortOrder":2,"tags":"home, work"},
+{"id":4,"title":"Shopping","type":"TYPE_CHECKLIST","path":"","protectionType":-1,"protectionHash":"","sortOrder":1,"pinned":1,
+"value":"[{\"id\":0,\"dateCreated\":10,\"title\":\"Milk\",\"isDone\":true},{\"id\":1,\"dateCreated\":20,\"title\":\"Bread\",\"isDone\":false}]"},
+{"id":6,"title":"Cups","value":"[{\"id\":0,\"title\":\"Coffee\",\"count\":3}]","type":"TYPE_COUNTER","path":"","protectionType":-1,"protectionHash":"","sortOrder":3},
+{"id":7,"title":"Broken","value":"[{oops","type":"TYPE_CHECKLIST","path":"","protectionType":-1,"protectionHash":"","sortOrder":4}
+],"checklistSorting":[null,0,null,null]}"""
+
+private class Memory : Storage {
+    val saved = mutableMapOf<String, Entry>()
+    override fun save(entries: List<Entry>) {
+        entries.forEach { saved[it.record.id] = it }
+    }
+}
+
+class DataTest {
+    private val memory = Memory()
+    private val notes = Notes(emptyList(), Clock(newDeviceId()), memory)
+    private fun texts(id: String) = notes.rows(id).map { it.text("text") }
+
+    @Test
+    fun `the same values as the extension`() {
+        val vectors = Json.parseToJsonElement(javaClass.getResource("/vectors.json")!!.readText()).jsonObject
+        for (order in vectors.getValue("orders").jsonArray.map { it.jsonArray }) {
+            assertEquals(order[2].jsonPrimitive.content, orderBetween(order[0].jsonPrimitive.content, order[1].jsonPrimitive.contentOrNull))
+        }
+        val json = vectors.getValue("recordJson").jsonPrimitive.content
+        assertEquals(json, Record.fromJson(Json.parseToJsonElement(json)).toJson().toString())
+    }
+
+    @Test
+    fun `order keys stay sorted and short`() {
+        val keys = mutableListOf<String>()
+        repeat(300) { keys.add(orderBetween(keys.lastOrNull().orEmpty(), null)) }
+        repeat(300) { keys.add(0, orderBetween("", keys.first())) }
+        repeat(2000) { i ->
+            val at = i * 7919 % (keys.size - 1)
+            keys.add(at + 1, orderBetween(keys[at], keys[at + 1]))
+        }
+        assertEquals(keys.toSortedSet().toList(), keys)
+        assertTrue(keys.maxOf { it.length } <= 20)
+    }
+
+    @Test
+    fun `stamps go up when the clock goes back`() {
+        val times = mutableListOf(1000L, 1000L, 500L, 2000L)
+        val clock = Clock("device01") { times.removeAt(0) }
+        val stamps = List(4) { clock.now() }
+        assertEquals(stamps.toSortedSet().toList(), stamps)
+        assertTrue(stamps.all { it.length == 21 })
+    }
+
+    @Test
+    fun `merging keeps the later change of each field, and deleting wins`() {
+        val clock = Clock("device01")
+        val start = Record("0123456789abcdefghij", "item").with(mapOf("text" to "a", "done" to false), clock)
+        val one = start.with(mapOf("text" to "b"), clock)
+        val two = start.with(mapOf("done" to true), clock)
+        val merged = mergeRecords(one, two)
+        assertEquals(merged.f, mergeRecords(two, one).f)
+        assertEquals("b" to true, merged.text("text") to merged.flag("done"))
+        val gone = start.with(mapOf("gone" to true), clock)
+        assertEquals(setOf("gone"), gone.f.keys)
+        assertEquals(gone, mergeRecords(one, gone))
+        assertEquals(gone, mergeRecords(gone, two))
+        assertTrue(start.with(mapOf("text" to "a"), clock) === start)
+    }
+
+    @Test
+    fun `rows are added, moved, deleted and brought back`() {
+        val id = notes.addNote(CHECKLIST, "home")
+        notes.addRows(id, "a\n\n b \nc")
+        assertEquals(listOf("a", "b", "c"), texts(id))
+        val (a, b, c) = notes.rows(id).map { it.id }
+        notes.moveTo(c, listOf(c, a, b))
+        assertEquals(listOf("c", "a", "b"), texts(id))
+        val bringBack = notes.deleteRow(a)
+        assertEquals(listOf("c", "b"), texts(id))
+        bringBack()
+        assertEquals(listOf("c", "a", "b"), texts(id))
+        // The same key twice, as two devices can make it
+        notes.update(notes.rows(id).map { it.id }, "order" to "V")
+        val ids = notes.rows(id).map { it.id }
+        notes.moveTo(ids[2], listOf(ids[0], ids[2], ids[1]))
+        assertEquals(listOf(ids[0], ids[2], ids[1]), notes.rows(id).map { it.id })
+        assertEquals("[ ] c", notes.plainText(id).lines().single { it.endsWith("c") })
+        assertEquals(notes.allRecords().toSet(), memory.saved.values.map { it.record }.toSet())
+    }
+
+    @Test
+    fun `the bin, empty notes and deleting for good`() {
+        val id = notes.addNote(CHECKLIST, null)
+        notes.addRows(id, "a")
+        val row = notes.rows(id).single().id
+        notes.deleteIfEmpty(id)
+        notes.update(id, "trashed" to System.currentTimeMillis())
+        assertEquals(0 to 1, notes.list().size to notes.bin().size)
+        // Read again now, and again after 31 days
+        assertEquals(1, Notes(memory.saved.values.toList(), Clock("device02"), Memory()).bin().size)
+        notes.update(id, "trashed" to System.currentTimeMillis() - 31L * 24 * 60 * 60 * 1000)
+        val later = Notes(memory.saved.values.toList(), Clock("device02"), Memory())
+        assertTrue(later.bin().isEmpty() && later.records("item").isEmpty())
+        notes.delete(listOf(id))
+        notes.update(row, "text" to "changed later")
+        assertNull(notes.get(id))
+        assertNull(notes.get(row))
+        val empty = notes.addNote(TEXT, null)
+        notes.deleteIfEmpty(empty)
+        assertTrue(notes.list().isEmpty())
+    }
+
+    @Test
+    fun `a Tomato Notes backup is imported once`() {
+        assertEquals(4, importBackup(notes, TOMATO_BACKUP))
+        val list = notes.list()
+        assertEquals(listOf("Shopping" to CHECKLIST, "Second" to TEXT, "Cups" to COUNTER, "Broken" to TEXT), list.map { it.text("title") to it.text("type") })
+        assertTrue(list[0].flag("pinned") && !list[1].flag("pinned"))
+        assertEquals(listOf("home", "work"), notes.tags())
+        assertEquals("[{oops", list[3].text("body"))
+        assertEquals(listOf("Milk" to true, "Bread" to false), notes.rows(list[0].id).map { it.text("text") to it.flag("done") })
+        assertEquals(3L, notes.rows(list[2].id).single().number("count"))
+        assertTrue(notes.matches(list[0], "bREAD") && !notes.matches(list[1], "bread"))
+        assertEquals(0, importBackup(notes, TOMATO_BACKUP))
+    }
+
+    @Test
+    fun `an encrypted Tomato Notes backup opens with its password`() {
+        val salt = ByteArray(16) { it.toByte() }
+        val iv = ByteArray(12) { it.toByte() }
+        val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(PBEKeySpec("päss".toCharArray(), salt, 310_000, 256)).encoded
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv)) }
+        val file = "ENC3:" + Base64.getEncoder().encodeToString(salt + iv + cipher.doFinal(TOMATO_BACKUP.toByteArray()))
+        assertTrue(needsPassword(file) && !needsPassword(TOMATO_BACKUP))
+        assertEquals(TOMATO_BACKUP, openTomatoBackup(file, "päss"))
+        for ((text, password) in listOf(file to "wrong", file to "", "ENC3:abc" to "x", "ENC3:%%" to "x")) {
+            assertNull(openTomatoBackup(text, password))
+        }
+    }
+
+    @Test
+    fun `a backup of this app comes back complete`() {
+        importBackup(notes, TOMATO_BACKUP)
+        val backup = makeBackup(notes)
+        val other = Notes(emptyList(), Clock("device02"), Memory())
+        assertEquals(4, importBackup(other, backup))
+        assertEquals(notes.allRecords().toSet(), other.allRecords().toSet())
+        assertEquals(0, importBackup(other, backup))
+        for (wrong in listOf("", "hello", "{}", "[1]", """{"format":"tomato-notes-sync","records":[{"id":"x"}]}""", """{"format":"tomato-notes-sync"}""")) {
+            assertNull(wrong, importBackup(other, wrong))
+        }
+    }
+
+    @Test
+    fun markdown() {
+        fun one(text: String) = parseMarkdown(text).first()
+        fun text(text: String) = Inline.Text(text)
+        assertEquals(Block.Heading(2, listOf(text("Title"))), one("## Title ##"))
+        assertEquals(
+            Block.Paragraph(
+                listOf(
+                    text("a "), Inline.Bold(listOf(text("b"))), text(" "), Inline.Italic(listOf(text("c"))), text(" "),
+                    Inline.Struck(listOf(text("d"))), text(" "), Inline.Code("e*"),
+                )
+            ),
+            one("a **b** *c* ~~d~~ `e*`"),
+        )
+        assertEquals(Block.Paragraph(listOf(text("one"), text("\n"), text("two"))), one("one\ntwo"))
+        assertEquals(
+            Block.Items(null, listOf(Item(listOf(text("a")), nested = listOf(Block.Items(null, listOf(Item(listOf(text("b"))))))), Item(listOf(text("c")), true))),
+            one("- a\n  - b\n- [x] c"),
+        )
+        assertEquals(Block.Items(3, listOf(Item(listOf(text("x"))), Item(listOf(text("y"))))), one("3. x\n4. y"))
+        assertEquals(Block.Code("<b>"), one("```\n<b>\n```"))
+        assertEquals(Block.Quote(listOf(Block.Paragraph(listOf(text("q"))))), one("> q"))
+        assertEquals(Block.Rule, one("---"))
+        val link = "https://a.fi/x_y_z"
+        assertEquals(Block.Paragraph(listOf(text("see "), Inline.Link(link, listOf(text(link))), text("."))), one("see $link."))
+        assertEquals(Block.Paragraph(listOf(text("[x](javascript:alert)"))), one("[x](javascript:alert)"))
+        assertEquals(Block.Paragraph(listOf(text("snake_case_name"))), one("snake_case_name"))
+    }
+
+    @Test(timeout = 20_000)
+    fun `Markdown reads odd and long texts`() {
+        listOf("*".repeat(20_000), "**a".repeat(5_000), "[".repeat(20_000), "- ".repeat(5_000), "> ".repeat(300) + "x", "-".repeat(20_000), "word ".repeat(40_000), "- a\n".repeat(5_000))
+            .forEach(::parseMarkdown)
+        assertFalse(parseMarkdown("x").isEmpty())
+    }
+}

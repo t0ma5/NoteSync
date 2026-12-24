@@ -1,0 +1,347 @@
+package tomato.notes.sync.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import tomato.notes.sync.R
+import tomato.notes.sync.data.CHECKLIST
+import tomato.notes.sync.data.COUNTER
+import tomato.notes.sync.data.Notes
+import tomato.notes.sync.data.Record
+import tomato.notes.sync.data.TEXT
+
+private const val PINNED_ROWS = 12
+private val PreviewHeight = 180.dp
+private val LineStart = Regex("""^[#>\-*\s]+""")
+
+@Composable
+fun ListScreen(
+    notes: Notes,
+    listState: LazyListState,
+    messages: Messages,
+    files: BackupFiles,
+    light: Boolean,
+    onLight: (Boolean) -> Unit,
+    onOpen: (id: String, isNew: Boolean) -> Unit,
+) {
+    var inBin by rememberSaveable { mutableStateOf(false) }
+    var words by rememberSaveable { mutableStateOf<String?>(null) }
+    var chosenTag by rememberSaveable { mutableStateOf<String?>(null) }
+    var toDelete by remember { mutableStateOf<List<String>>(emptyList()) }
+    val tags = notes.tags()
+    val tag = chosenTag?.takeIf { it in tags && !inBin }
+    val shown = (if (inBin) notes.bin() else notes.list())
+        .filter { (tag == null || tag in it.list("tags")) && notes.matches(it, words.orEmpty()) }
+        .associateBy { it.id }
+    val reorder = rememberReorder(listState)
+    val order = reorder.order?.filter { it in shown }.orEmpty()
+    // While dragging only the group that is dragged is in the new order
+    val ids = if (order.isEmpty()) shown.keys.toList() else shown.keys.filter { it !in order }.let { rest ->
+        if (shown[order.first()]?.flag("pinned") == true) order + rest else rest + order
+    }
+
+    BackHandler(inBin || words != null) {
+        if (words != null) words = null else inBin = false
+    }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        TopRow {
+            val search = words
+            if (search != null) {
+                val focus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                PlainField(
+                    search, { words = it }, stringResource(R.string.search), Modifier.weight(1f).padding(start = SidePadding).focusRequester(focus),
+                    stringResource(R.string.search), singleLine = true, keyboard = KeyboardOptions(imeAction = ImeAction.Search),
+                )
+                IconAction(R.drawable.ic_close, stringResource(R.string.close_search), { words = null })
+            } else {
+                if (inBin) {
+                    IconAction(R.drawable.ic_back, stringResource(R.string.back), { inBin = false }, Modifier.padding(start = 6.dp))
+                }
+                Caps(
+                    stringResource(if (inBin) R.string.bin else R.string.notes),
+                    Modifier.weight(1f).padding(start = if (inBin) 6.dp else SidePadding).semantics { heading() },
+                    MaterialTheme.typography.labelLarge,
+                )
+                IconAction(R.drawable.ic_search, stringResource(R.string.search), { words = "" })
+                if (!inBin) {
+                    MenuAction(R.drawable.ic_add, stringResource(R.string.new_note)) {
+                        listOf(R.string.checklist to CHECKLIST, R.string.text_note to TEXT, R.string.counter to COUNTER).map { (name, type) ->
+                            Choice(name) { onOpen(notes.addNote(type, tag), true) }
+                        }
+                    }
+                }
+                MenuAction(R.drawable.ic_more, stringResource(R.string.menu)) {
+                    if (inBin) {
+                        listOf(Choice(R.string.empty_bin) { toDelete = notes.bin().map { it.id } })
+                    } else {
+                        listOf(
+                            Choice(R.string.bin) { inBin = true },
+                            Choice(R.string.import_backup, divider = true, action = files.open),
+                            Choice(R.string.save_backup, action = files.save),
+                            Choice(R.string.light_theme, light, divider = true) { onLight(!light) },
+                        )
+                    }
+                }
+            }
+        }
+        if (tags.isNotEmpty() && !inBin) {
+            Tags(tags, tag) { chosenTag = it }
+        }
+        if (ids.isEmpty()) {
+            val isStart = !inBin && words.isNullOrBlank()
+            Empty(
+                stringResource(if (isStart) R.string.no_notes else if (words.isNullOrBlank()) R.string.bin_empty else R.string.nothing_found),
+                if (isStart) ({ onOpen(notes.addNote(CHECKLIST, null), true) }) else null,
+                files.open,
+            )
+            return@Column
+        }
+        LazyColumn(
+            Modifier.page().weight(1f),
+            listState,
+            contentPadding = PaddingValues(bottom = 32.dp + WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues().calculateBottomPadding()),
+        ) {
+            items(ids, { it }) { id ->
+                val note = shown.getValue(id)
+                val group = shown.values.filter { it.flag("pinned") == note.flag("pinned") }.map { it.id }
+                val moved = Modifier.movedBy(reorder, id).background(MaterialTheme.colorScheme.background)
+                Column((if (reorder.dragged == id) moved else moved.animateItem()).fillMaxWidth()) {
+                    HorizontalDivider(Modifier.padding(horizontal = SidePadding), color = MaterialTheme.colorScheme.outlineVariant)
+                    if (inBin) {
+                        BinEntry(notes, note, { notes.update(id, "trashed" to 0) }, { toDelete = listOf(id) })
+                    } else {
+                        // Moving among notes that a search or a tag hides would put it in unexpected places
+                        val canMove = tag == null && words.isNullOrBlank()
+                        Entry(notes, note, reorder, group, canMove, messages) { onOpen(id, false) }
+                    }
+                }
+            }
+        }
+    }
+
+    if (toDelete.isNotEmpty()) {
+        DeleteQuestion(R.plurals.delete_many, toDelete.size, { toDelete = emptyList() }) {
+            notes.delete(toDelete)
+            toDelete = emptyList()
+        }
+    }
+}
+
+@Composable
+private fun Tags(tags: List<String>, chosen: String?, onChoose: (String?) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.page().horizontalScroll(rememberScrollState()).padding(horizontal = SidePadding - 8.dp)) {
+        for (tag in listOf(null) + tags) {
+            Box(
+                Modifier.selectable(tag == chosen, role = Role.Tab) { onChoose(tag) }.heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                Alignment.Center,
+            ) {
+                Caps(tag ?: stringResource(R.string.all), color = if (tag == chosen) colors.onSurface else colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Empty(text: String, onNew: (() -> Unit)?, onImport: () -> Unit) {
+    Column(
+        Modifier.page().padding(SidePadding).padding(top = 140.dp),
+        Arrangement.spacedBy(24.dp),
+        Alignment.CenterHorizontally,
+    ) {
+        Caps(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (onNew != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LineButton(stringResource(R.string.new_checklist), onNew, strong = true)
+                LineButton(stringResource(R.string.import_short), onImport)
+            }
+        }
+    }
+}
+
+// Without a title the first words of the note stand in
+private fun nameOf(notes: Notes, note: Record): String = note.text("title")
+    .ifEmpty { note.text("body").trim().lineSequence().first().replace(LineStart, "").take(80) }
+    .ifEmpty { notes.rows(note.id).firstOrNull()?.text("text").orEmpty() }
+
+@Composable
+private fun NameLine(notes: Notes, note: Record) {
+    val name = nameOf(notes, note)
+    val rows = notes.rows(note.id)
+    val open = rows.count { !it.flag("done") }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        Text(
+            name.ifEmpty { stringResource(R.string.untitled) },
+            Modifier.weight(1f),
+            if (name.isEmpty()) muted else Color.Unspecified,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        if (note.text("type") == CHECKLIST && rows.isNotEmpty()) {
+            Caps(if (open == 0) stringResource(R.string.done) else stringResource(R.string.open_count, open), style = MaterialTheme.typography.labelSmall, color = muted)
+        }
+    }
+}
+
+@Composable
+private fun Entry(notes: Notes, note: Record, reorder: Reorder, group: List<String>, canMove: Boolean, messages: Messages, onOpen: () -> Unit) {
+    val resources = LocalResources.current
+    val id = note.id
+    val moveToBin = {
+        notes.update(id, "trashed" to System.currentTimeMillis())
+        messages.show(resources.getString(R.string.moved_to_bin)) { notes.update(id, "trashed" to 0) }
+    }
+    val index = group.indexOf(id)
+    fun swapped(with: Int) = group.toMutableList().apply { add(with, removeAt(index)) }
+    // Dragging and swiping, for those who can't do either
+    val actions = listOfNotNull(
+        CustomAccessibilityAction(stringResource(R.string.delete)) { moveToBin(); true },
+        if (canMove && index > 0) CustomAccessibilityAction(stringResource(R.string.move_up)) { notes.moveTo(id, swapped(index - 1)); true } else null,
+        if (canMove && index < group.lastIndex) CustomAccessibilityAction(stringResource(R.string.move_down)) { notes.moveTo(id, swapped(index + 1)); true } else null,
+    )
+    val drag = if (canMove) Modifier.dragToMove(reorder, id, group, longPress = true) { notes.moveTo(id, it) } else Modifier
+    Column(
+        Modifier
+            .swipeAway(reorder.dragged == null, moveToBin)
+            .clickable(onClick = onOpen)
+            .then(drag)
+            .semantics { customActions = actions }
+            .fillMaxWidth()
+            .padding(horizontal = SidePadding, vertical = 14.dp),
+    ) {
+        NameLine(notes, note)
+        if (note.flag("pinned")) {
+            PinnedContent(notes, note)
+        }
+    }
+}
+
+@Composable
+private fun PinnedContent(notes: Notes, note: Record) {
+    val editable = !note.flag("readOnly")
+    if (note.text("type") == TEXT) {
+        if (note.text("title").isNotEmpty() && note.text("body").isNotBlank()) {
+            val background = MaterialTheme.colorScheme.background
+            // Fades out when there is more
+            val fade = Modifier.drawWithContent {
+                drawContent()
+                if (size.height >= PreviewHeight.toPx() - 1) {
+                    drawRect(Brush.verticalGradient(listOf(Color.Transparent, background), size.height * 0.6f, size.height))
+                }
+            }
+            MarkdownView(note.text("body").take(2000), Modifier.padding(top = 8.dp).then(fade).heightIn(max = PreviewHeight).clipToBounds(), MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
+    val isCounter = note.text("type") == COUNTER
+    for (row in notes.rows(note.id).filter { isCounter || !it.flag("done") }.take(PINNED_ROWS)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!isCounter) {
+                CheckSquare(row, { notes.update(row.id, "done" to it) }, editable)
+            }
+            Text(row.text("text"), Modifier.weight(1f).padding(vertical = 6.dp), style = MaterialTheme.typography.bodyLarge)
+            if (isCounter) {
+                CounterButtons(row, { notes.update(row.id, "count" to it) }, editable)
+            }
+        }
+    }
+    if (editable) {
+        AddField(notes, note.id, Modifier.fillMaxWidth())
+    }
+}
+
+// Every line becomes a row, and the keyboard stays for the next one
+@Composable
+fun AddField(notes: Notes, noteId: String, modifier: Modifier = Modifier, text: String? = null, onText: ((String) -> Unit)? = null) {
+    var own by rememberSaveable(noteId) { mutableStateOf("") }
+    val value = text ?: own
+    val change = onText ?: { own = it }
+    PlainField(
+        value,
+        {
+            if ('\n' in it) {
+                notes.addRows(noteId, it)
+                change("")
+            } else {
+                change(it)
+            }
+        },
+        stringResource(R.string.add_row),
+        modifier.padding(vertical = 12.dp),
+        stringResource(R.string.add),
+        keyboard = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+        actions = KeyboardActions {
+            notes.addRows(noteId, value)
+            change("")
+        },
+    )
+}
+
+@Composable
+private fun BinEntry(notes: Notes, note: Record, onRestore: () -> Unit, onDelete: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = SidePadding, vertical = 14.dp)) {
+        NameLine(notes, note)
+        Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
+            LineButton(stringResource(R.string.restore), onRestore)
+            LineButton(stringResource(R.string.delete), onDelete, danger = true)
+            Spacer(Modifier)
+        }
+    }
+}

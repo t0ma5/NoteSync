@@ -3,3 +3,8 @@ node_modules/
 .dev.vars
 *.jks
 keystore.properties
+build/
+.gradle/
+local.properties
+.kotlin/
+keystore.jks

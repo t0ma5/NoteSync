@@ -1,0 +1,196 @@
+package tomato.notes.sync.ui
+
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.annotation.PluralsRes
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import java.io.IOException
+import java.time.LocalDate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import tomato.notes.sync.R
+import tomato.notes.sync.data.Notes
+import tomato.notes.sync.data.importBackup
+import tomato.notes.sync.data.makeBackup
+import tomato.notes.sync.data.needsPassword
+import tomato.notes.sync.data.openTomatoBackup
+
+// Short messages at the bottom; a new one replaces the one before
+class Messages(private val scope: CoroutineScope, private val host: SnackbarHostState, private val undoLabel: String) {
+    private var job: Job? = null
+
+    fun show(text: String, undo: (() -> Unit)? = null) {
+        job?.cancel()
+        job = scope.launch {
+            val duration = if (undo == null) SnackbarDuration.Short else SnackbarDuration.Long
+            if (host.showSnackbar(text, undoLabel.takeIf { undo != null }, duration = duration) == SnackbarResult.ActionPerformed) {
+                undo?.invoke()
+            }
+        }
+    }
+}
+
+@Composable
+fun NotesScreens(notes: Notes?, light: Boolean, onLight: (Boolean) -> Unit) {
+    var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isNew by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val host = remember { SnackbarHostState() }
+    val undo = stringResource(R.string.undo)
+    val messages = remember(host, undo) { Messages(scope, host, undo) }
+    val listState = rememberLazyListState()
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        if (notes == null) {
+            return@Surface
+        }
+        Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
+            val note = openId?.let(notes::get)?.takeIf { it.number("trashed") == 0L }
+            if (note == null) {
+                val files = rememberBackupFiles(notes, messages)
+                ListScreen(notes, listState, messages, files, light, onLight) { id, new ->
+                    openId = id
+                    isNew = new
+                }
+            } else {
+                NoteScreen(notes, note, isNew, messages) { openId = null }
+            }
+            SnackbarHost(host, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)))
+        }
+    }
+}
+
+class BackupFiles(val open: () -> Unit, val save: () -> Unit)
+
+private suspend fun Context.read(uri: Uri): String? = withContext(Dispatchers.IO) {
+    try {
+        contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+}
+
+private suspend fun Context.write(uri: Uri, text: String): Boolean = withContext(Dispatchers.IO) {
+    try {
+        contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.encodeToByteArray()) } != null
+    } catch (_: IOException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+}
+
+@Composable
+private fun rememberBackupFiles(notes: Notes, messages: Messages): BackupFiles {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    var locked by remember { mutableStateOf<String?>(null) }
+
+    fun import(text: String) = messages.show(
+        when (val count = importBackup(notes, text)) {
+            null -> resources.getString(R.string.not_a_backup)
+            0 -> resources.getString(R.string.nothing_new)
+            else -> resources.getQuantityString(R.plurals.imported, count, count)
+        }
+    )
+
+    val open = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = context.read(uri)
+                when {
+                    text == null -> messages.show(resources.getString(R.string.file_failed))
+                    needsPassword(text) -> locked = text
+                    else -> import(text)
+                }
+            }
+        }
+    }
+    val save = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            val text = makeBackup(notes)
+            scope.launch {
+                messages.show(resources.getString(if (context.write(uri, text)) R.string.backup_saved else R.string.file_failed))
+            }
+        }
+    }
+
+    locked?.let { text ->
+        PasswordQuestion({ locked = null }) { password ->
+            locked = null
+            scope.launch {
+                val opened = withContext(Dispatchers.Default) { openTomatoBackup(text, password) }
+                if (opened == null) messages.show(resources.getString(R.string.wrong_password)) else import(opened)
+            }
+        }
+    }
+    // Any type: file managers often don't know what a .json is
+    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("tomato-notes-${LocalDate.now()}.json") })
+}
+
+@Composable
+private fun PasswordQuestion(onCancel: () -> Unit, onPassword: (String) -> Unit) {
+    var password by remember { mutableStateOf("") }
+    val title = stringResource(R.string.password)
+    Question(title, stringResource(R.string.password_text), stringResource(R.string.import_short), onCancel, { onPassword(password) }) {
+        androidx.compose.foundation.text.BasicTextField(
+            password,
+            { password = it },
+            Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant).padding(14.dp),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions { onPassword(password) },
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.onSurface),
+        )
+    }
+}
+
+@Composable
+fun DeleteQuestion(@PluralsRes text: Int, count: Int, onCancel: () -> Unit, onDelete: () -> Unit) =
+    Question(stringResource(R.string.delete_forever), pluralStringResource(text, count, count), stringResource(R.string.delete), onCancel, onDelete)
