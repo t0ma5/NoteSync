@@ -248,6 +248,15 @@ try {
   await pageA.run("button('Done', $('#reminders')).click(); await wait(300); if ($('.reminder')) throw new Error('still there')")
   console.log('a reminder stays on top until it is done')
 
+  // The new-note menu has as much space on the right as on the left
+  const sides = await pageA.run(`button('New note').click(); await wait(150)
+    const menu = $('.menu').getBoundingClientRect(); const lines = [...document.querySelectorAll('.menu button')].map(line => {
+      const range = document.createRange(); range.selectNodeContents(line); return range.getBoundingClientRect() })
+    return [Math.min(...lines.map(line => line.left)) - menu.left, menu.right - Math.max(...lines.map(line => line.right))].map(Math.round)`)
+  assert.ok(Math.abs(sides[0] - sides[1]) <= 1, `menu: ${sides}`)
+  await pageA.picture('menu-new')
+  await pageA.run("$('.menu').hidePopover(); await wait(100)")
+
   // One that repeats, and a link from one note to another
   await pageA.run(`button('Plan').click(); await wait(200); button('More').click(); await wait(100); button('Remind me').click(); await wait(200)
     $('#question select').value = 'day'; type($('#question input'), '2026-01-02T09:00'); button('Set').click(); await wait(300)
