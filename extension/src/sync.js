@@ -231,6 +231,14 @@ export async function addShared(engine) {
   showMessage(engine.sharedNotes(share).length > 0 ? 'Shared note added' : status?.problem ? describe() : 'Nothing has arrived for this code yet')
 }
 
+// Syncs now and reads what came. Resolves to 'offline' or 'refused' when the server gave no answer, else to null.
+export async function syncNow(engine) {
+  const asked = await tellBackground('sync').catch(() => false)
+  await engine.load()
+  await read()
+  return status?.problem === 'refused' ? 'refused' : !asked || status?.problem === 'offline' ? 'offline' : null
+}
+
 // People who may sync on this server. Only the admin sees this.
 
 export const isAdmin = () => Boolean(link && status?.admin)

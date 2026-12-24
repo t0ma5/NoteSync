@@ -125,6 +125,9 @@
     <string name="copy_code">Copy code</string>
     <string name="send_code">Send</string>
     <string name="nothing_to_share">There is nothing to share yet</string>
+    <string name="share_no_server">Not shared: the server can’t be reached</string>
+    <string name="share_code_refused">Not shared: the server refused this code</string>
+    <string name="share_changed_elsewhere">This note was deleted or shared on another device</string>
     <string name="add_shared">Add shared note</string>
     <string name="add_shared_intro">Scan the code you got, or paste it here.</string>
     <string name="shared_code">Code</string>

@@ -96,6 +96,8 @@ export async function syncWithImages(engine, files, request) {
     if (result.admin && engine.state.restarted.includes('')) {
       await engine.sendPeople()
     }
+    // What failed with the old one says nothing about this one
+    engine.imageFailures.clear()
     // Only now, so that it is done after all when this was cut off
     engine.state.restarted = []
     await engine.save([])

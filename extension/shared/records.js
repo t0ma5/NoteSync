@@ -63,10 +63,17 @@ const KINDS_OF_VALUES = [
 ]
 const CHECKS = new Map(KINDS_OF_VALUES.flatMap(([check, names]) => names.map(name => [name, check])))
 
+const MAX_AHEAD = 50 * 365 * 86400_000
+
+// A stamp that can be taken from outside. One from far ahead would pull the stamps of this device up to it, and after the
+// highest one there is no next. A clock that is wrong by days or years is still fine.
+export const isStamp = (stamp, now) => typeof stamp === 'string' && /^[0-9a-z]{21}$/.test(stamp) && parseInt(stamp.slice(0, 9), 36) <= now + MAX_AHEAD
+
 // A record that came from outside, without fields that hold something they can't. Throws when it isn't one at all.
-export function checkRecord(record) {
+// The Android app has the same rules in Records.kt.
+export function checkRecord(record, now = Date.now()) {
   const fields = Object.entries(record.f)
-  if (!fields.every(([, field]) => Array.isArray(field) && field.length === 2 && typeof field[1] === 'string' && /^[0-9a-z]{21}$/.test(field[1]))) {
+  if (!fields.every(([, field]) => Array.isArray(field) && field.length === 2 && isStamp(field[1], now))) {
     throw new Error('Not a record')
   }
   const f = Object.fromEntries(fields.filter(([name, [value]]) => CHECKS.get(name)?.(value) ?? true))

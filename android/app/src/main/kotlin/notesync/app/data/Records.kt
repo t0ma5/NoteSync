@@ -31,7 +31,8 @@ data class Record(val id: String, val kind: String, val f: Map<String, Field> = 
     val isGone get() = flag("gone")
 
     fun text(name: String): String = (f[name]?.value as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
-    fun flag(name: String): Boolean = (f[name]?.value as? JsonPrimitive)?.booleanOrNull == true
+    // "true" as a text is not true: the extension reads it the same way
+    fun flag(name: String): Boolean = (f[name]?.value as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
     fun number(name: String): Long = (f[name]?.value as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.toLong() ?: 0
     fun list(name: String): List<String> = (f[name]?.value as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
 
@@ -52,6 +53,41 @@ data class Record(val id: String, val kind: String, val f: Map<String, Field> = 
             return Record(json.jsonObject.getValue("id").jsonPrimitive.content, json.jsonObject.getValue("kind").jsonPrimitive.content, fields)
         }
     }
+}
+
+private const val MAX_AHEAD = 50L * 365 * 24 * 60 * 60 * 1000
+private val STAMP = Regex("[0-9a-z]{21}")
+
+// A stamp that can be taken from outside. One from far ahead would pull the stamps of this device up to it, and after the
+// highest one there is no next. A clock that is wrong by days or years is still fine.
+fun isStamp(stamp: String, now: Long) = STAMP.matches(stamp) && stamp.substring(0, 9).toLong(36) <= now + MAX_AHEAD
+
+private fun isText(value: JsonElement) = value is JsonPrimitive && value.isString
+private fun isNumber(value: JsonElement) = value is JsonPrimitive && !value.isString && value.doubleOrNull?.isFinite() == true
+private fun isFlag(value: JsonElement) = value == JsonPrimitive(true) || value == JsonPrimitive(false)
+private fun isTexts(value: JsonElement) = value is JsonArray && value.all(::isText)
+
+// What the known fields hold. Someone in a shared note could send anything. The same table as in records.js.
+private val CHECKS: Map<String, (JsonElement) -> Boolean> = buildMap {
+    fun hold(check: (JsonElement) -> Boolean, vararg names: String) = names.forEach { put(it, check) }
+    hold(::isText, "type", "title", "body", "text", "note", "order", "repeat", "conflictOf", "key", "name", "was")
+    hold(::isNumber, "created", "trashed", "remind", "count", "width", "height", "size")
+    hold(::isFlag, "pinned", "readOnly", "done", "gone")
+    hold(::isTexts, "tags")
+}
+
+// A record that came from outside, without fields that hold something they can't. Throws an IllegalArgumentException or
+// a NoSuchElementException when it isn't one at all.
+fun checkRecord(json: JsonElement, now: Long): Record {
+    val whole = json.jsonObject
+    val fields = whole.getValue("f").jsonObject
+    require(listOf("id", "kind").all { (whole[it] as? JsonPrimitive)?.isString == true }) { "Not a record" }
+    for (field in fields.values) {
+        val stamp = (field as? JsonArray)?.takeIf { it.size == 2 }?.get(1) as? JsonPrimitive
+        require(stamp != null && stamp.isString && isStamp(stamp.content, now)) { "Not a record" }
+    }
+    val record = Record.fromJson(json)
+    return record.copy(f = record.f.filter { (name, field) -> CHECKS[name]?.invoke(field.value) ?: true })
 }
 
 fun json(value: Any?): JsonElement = when (value) {

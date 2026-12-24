@@ -110,6 +110,26 @@ interface LinkStore {
     var code: String?
     var joined: Set<String>?
     var status: SyncStatus
+
+    // The images that could not be sent or got, as Sync writes them
+    var imageFailures: String?
+}
+
+private class Failure(val wait: Long, val until: Long)
+
+// One line for each image: its id, the wait, and until when
+private fun readFailures(text: String?, now: Long): MutableMap<String, Failure> {
+    val failures = mutableMapOf<String, Failure>()
+    for (line in text.orEmpty().lines()) {
+        val parts = line.split(' ')
+        val wait = parts.getOrNull(1)?.toLongOrNull()
+        val until = parts.getOrNull(2)?.toLongOrNull()
+        if (parts.size == 3 && isId(parts[0]) && wait != null && until != null) {
+            // Not longer than the longest wait, also when the clock of the phone was set back meanwhile
+            failures[parts[0]] = Failure(wait, until.coerceAtMost(now + LONGEST_WAIT))
+        }
+    }
+    return failures
 }
 
 // Talks to the server. Everything works without it; sync() catches up. Notes are only touched on the main thread.
@@ -123,8 +143,21 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
     private var waiting: Job? = null
     private var moreImages: Job? = null
 
-    private class Failure(val wait: Long, val until: Long)
-    private val failures = mutableMapOf<String, Failure>()
+    // Kept between starts: Android stops the app often, and every start would ask again for each image that is missing
+    private val failures = readFailures(store.imageFailures, System.currentTimeMillis())
+
+    private fun keepFailures() {
+        val text = failures.entries.joinToString("\n") { (id, failure) -> "$id ${failure.wait} ${failure.until}" }.ifEmpty { null }
+        if (text != store.imageFailures) {
+            store.imageFailures = text
+        }
+    }
+
+    // What failed with one server says nothing about another
+    private fun forgetFailures() {
+        failures.clear()
+        store.imageFailures = null
+    }
 
     init {
         notes.onChange = {
@@ -144,6 +177,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         }
         turn.withLock {
             notes.startOver(null)
+            forgetFailures()
             store.joined = notes.records("note").mapTo(mutableSetOf()) { it.id }
             store.code = code.trim()
             show(SyncStatus())
@@ -218,6 +252,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
     suspend fun disconnect() = turn.withLock {
         store.code = null
         store.joined = null
+        forgetFailures()
         show(SyncStatus())
         isLinked = false
     }
@@ -250,6 +285,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         } catch (_: NoSuchElementException) {
             Problem.OFFLINE
         }
+        keepFailures()
         if (result.imagesLeft) {
             moreImages?.cancel()
             moreImages = scope.launch {
@@ -393,6 +429,8 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
             if (result.admin && notes.syncState.restarted) {
                 sendPeople(pairing, keys)
             }
+            // What failed with the old one says nothing about this one
+            failures.clear()
             // Only now, so that it is done after all when this was cut off
             notes.restartDone()
         }
@@ -459,11 +497,14 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
             settled -= part.space
             return
         }
-        val received = withContext(Dispatchers.Default) {
-            field("changed").jsonArray.map { it.jsonObject }.mapNotNull { change ->
-                val id = change.getValue("id").jsonPrimitive.content
+        val changes = field("changed").jsonArray.map { it.jsonObject }
+        // The id and the number of each
+        val places = changes.map { it.getValue("id").jsonPrimitive.content to it.getValue("seq").jsonPrimitive.long }
+        // Null for one that can't be read
+        val records = withContext(Dispatchers.Default) {
+            changes.zip(places).map { (change, place) ->
                 try {
-                    part.keys.decrypt(id, change.getValue("data").jsonPrimitive.content) to change.getValue("seq").jsonPrimitive.long
+                    part.keys.decrypt(place.first, change.getValue("data").jsonPrimitive.content)
                 } catch (_: GeneralSecurityException) {
                     null
                 } catch (_: RuntimeException) {
@@ -471,11 +512,13 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
                 }
             }
         }
-        result.unreadable += field("changed").jsonArray.size - received.size
+        val received = records.zip(places).mapNotNull { (record, place) -> record?.let { it to place.second } }
+        val unreadable = places.filterIndexed { index, _ -> records[index] == null }
+        result.unreadable += unreadable.size
         val sent = part.pushed.associate { it.record.id to it.record }
         val accepted = field("accepted").jsonArray.map { it.jsonObject }
             .map { sent.getValue(it.getValue("id").jsonPrimitive.content) to it.getValue("seq").jsonPrimitive.long }
-        notes.applySync(received, accepted, field("cursor").jsonPrimitive.long, part.space)
+        notes.applySync(received, accepted, field("cursor").jsonPrimitive.long, part.space, unreadable)
         if (field("more").jsonPrimitive.boolean) settled -= part.space else settled += part.space
     }
 }

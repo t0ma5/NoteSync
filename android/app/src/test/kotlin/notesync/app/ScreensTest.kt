@@ -244,8 +244,24 @@ class ScreensTest {
         rule.onNodeWithText("Share").performClick()
         rule.onNodeWithText("Share this note?").assertIsDisplayed()
         picture("share-question")
+        // Not without the server: another device may have written into the note, and that has to be here first
         rule.onNodeWithText("SHARE").performClick()
-        rule.onNodeWithText("COPY CODE").assertIsDisplayed()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Not shared: the server can’t be reached").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Share this note?").assertDoesNotExist()
+        assertTrue(notes.shares().isEmpty())
+
+        // With a server that answers
+        val sync = Sync(notes, app, MainScope(), FakeServer())
+        rule.runOnIdle { MainScope().launch { sync.connect(makeCode("http://localhost:9")) } }
+        rule.waitUntil(10_000) { sync.status.time != null }
+        rule.runOnUiThread {
+            rule.activity.setContent { NotesTheme(false) { NotesScreens(notes, sync, null, {}, false) {} } }
+        }
+        rule.onNodeWithText("Work").performClick()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Share").performClick()
+        rule.onNodeWithText("SHARE").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("COPY CODE").fetchSemanticsNodes().isNotEmpty() }
         picture("share-code")
         rule.onNodeWithText("CLOSE").performClick()
         // Still open, although it has a new id

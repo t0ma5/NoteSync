@@ -9,7 +9,7 @@ import { parseMarkdown, setTask } from '../extension/src/markdown.js'
 import { clipToNote, saveClip } from '../extension/src/clip.js'
 import { mergeCopies } from '../extension/shared/engine.js'
 import { keepVersion, PAUSE, readContents } from '../extension/shared/versions.js'
-import { compareOrder, getField, nextTime, tagsIn, withFields } from '../extension/shared/records.js'
+import { Clock, compareOrder, getField, mergeRecords, nextTime, tagsIn, withFields } from '../extension/shared/records.js'
 import { contents, makeDevice, makeServer } from './helpers.js'
 
 const TOMATO = JSON.stringify({
@@ -145,6 +145,30 @@ test('two windows with different copies lose nothing', async () => {
   const same = merge(typed, withFields(start, { body: 'one\ntwo\n3' }, clock))
   assert.equal(getField(same.record, 'body'), 'one\ntwo\n3')
   assert.deepEqual([getField(same.copy, 'body'), getField(same.copy, 'conflictOf')], ['one\ntwo\nthree!', start.id])
+})
+
+test('a window that merges with a stored text from a device whose clock is ahead keeps the merged text', async () => {
+  const now = Date.now()
+  const [here, phone] = [new Clock('aaaaaaaa', '', () => now), new Clock('bbbbbbbb', '', () => now + 300_000)]
+  const start = withFields({ id: '0123456789abcdefghij', kind: 'note', f: {} }, { body: 'one\ntwo\nthree' }, here)
+  const stored = withFields(start, { body: 'one\ntwo\nthree\nfrom the phone' }, phone)
+  const typed = withFields(start, { body: 'typed here\ntwo\nthree' }, here)
+  const { record } = mergeCopies(typed, stored, start.f.body, here)
+  assert.equal(getField(record, 'body'), 'typed here\ntwo\nthree\nfrom the phone')
+  // On the phone, and on every other device, it wins over what the phone wrote
+  assert.equal(getField(mergeRecords(stored, record), 'body'), 'typed here\ntwo\nthree\nfrom the phone')
+})
+
+test('a backup with stamps from too far ahead, or with fields that hold something else, changes no clock', async () => {
+  const now = 1_800_000_000_000
+  const device = makeDevice(await makeServer(), { time: () => now })
+  const file = f => `{"format":"notesync","version":1,"encrypted":false}\n${Buffer.from(JSON.stringify([{ id: '0123456789abcdefghij', kind: 'note', f }])).toString('base64')}\n`
+  for (const stamp of ['173a3j7k10000devicea1', 'z'.repeat(21)]) {
+    assert.equal(await importBackup(device, file({ title: ['a', stamp] }), null, now), null)
+  }
+  assert.equal(device.clock.last, '')
+  assert.equal(await importBackup(device, file({ title: ['a', '173a3j7k00000devicea1'], body: [5, '0mywpiww00000devicea1'], gone: ['true', '0mywpiww00000devicea1'] }), null, now), 1)
+  assert.deepEqual(Object.keys(device.records('note')[0].f), ['title'])
 })
 
 test('the same backup imported on both devices gives each note once', async () => {

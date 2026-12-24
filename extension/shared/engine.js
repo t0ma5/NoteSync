@@ -45,6 +45,8 @@ function secondVersion(noteId, loser, clock) {
 // The same record from two places on one device: an open window, and what is stored. seen = the stored body this
 // place read last. Returns the merged record, and a second one when a text had to be kept twice.
 export function mergeCopies(mine, stored, seen, clock) {
+  // Before the merged text gets its stamp: a lower one than the stored text has would lose against it on the other devices
+  clock.observe(stored)
   const record = mergeRecords(mine, stored)
   const [a, b] = [mine.f.body, stored.f.body]
   if (isGone(record) || !a || !b || a[0] === b[0] || a[1] === seen?.[1] || b[1] === seen?.[1]) {
@@ -243,6 +245,23 @@ export class Engine {
     await this.updateAll([...this.#contentOf(id).map(record => record.id), id], { gone: true })
   }
 
+  // A note that was left empty is not worth keeping. One that was never sent goes for good. One that the server has may
+  // have been written into on another device by now, so it goes to the bin, where that would still be found.
+  // Returns whether it was empty.
+  async discardEmpty(id, now = Date.now()) {
+    const entry = this.state.entries[id]
+    const note = this.get(id)
+    if (!note || entry.space || note.kind !== 'note' || isGone(note) || getField(note, 'title') || getField(note, 'body') || this.#contentOf(id).length > 0) {
+      return false
+    }
+    if (entry.seq === 0) {
+      await this.delete(id)
+    } else if (!getField(note, 'trashed')) {
+      await this.update(id, { trashed: now })
+    }
+    return true
+  }
+
   // A reminder is done. One that repeats comes back, and a checklist starts anew with it. Returns when it is back, or 0.
   async finishReminder(id, now = Date.now()) {
     const note = this.get(id)
@@ -402,11 +421,11 @@ export class Engine {
   // Both devices may have imported the same backup before they were connected. Of notes that are exactly the same, the
   // ones in noteIds go when there is another one.
   async deleteDoubles(noteIds) {
-    const rows = Map.groupBy(this.records('item').sort(compareOrder), item => getField(item, 'note'))
+    const [rows, images] = ['item', 'image'].map(kind => Map.groupBy(this.records(kind).sort(compareOrder), record => getField(record, 'note')))
     const looks = note => JSON.stringify([
       ...['type', 'title', 'body'].map(name => getField(note, name) ?? ''),
       ...(rows.get(note.id) ?? []).map(row => ['text', 'done', 'count'].map(name => getField(row, name) ?? null)),
-      this.imagesOf(note.id).map(image => image.id)
+      (images.get(note.id) ?? []).map(image => image.id)
     ])
     const notes = this.records('note').filter(note => !getField(note, 'trashed') && !this.isShared(note.id))
     const mine = new Set(noteIds)
@@ -432,6 +451,7 @@ export class Engine {
     const settled = new Set()
     const broken = new Set()
     await this.#forgetLeft()
+    let blank = this.#blankNotes()
 
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const parts = [{ space: '', encryptKey: this.encryptKey }]
@@ -443,7 +463,7 @@ export class Engine {
           result.unreadable++
         }
       }
-      await this.#encryptChanges(parts, tooLong)
+      await this.#encryptChanges(parts, tooLong, blank)
 
       const [own, ...shares] = parts.map(({ space, vault, token, pushed }) => {
         const { epoch, cursor } = this.#stateOf(space)
@@ -460,21 +480,23 @@ export class Engine {
         const { epoch, changed = [] } = answers[i]
         part.answer = answers[i]
         part.received = []
+        part.unreadable = []
         if (epoch !== this.#stateOf(part.space).epoch) {
           continue
         }
         for (const { id, seq, data } of changed) {
           try {
-            part.received.push({ seq, record: checkRecord(await decryptRecord(part.encryptKey, id, data)) })
+            part.received.push({ seq, record: checkRecord(await decryptRecord(part.encryptKey, id, data), this.clock.time()) })
           } catch {
             result.unreadable++
+            part.unreadable.push({ id, seq })
           }
         }
       }
 
       // No await from here to the save: an edit can't slip in between
       let changed = new Set()
-      for (const { space, answer, pushed, received } of parts) {
+      for (const { space, answer, pushed, received, unreadable } of parts) {
         if (answer.refused) {
           broken.add(space)
           result.refused++
@@ -488,6 +510,15 @@ export class Engine {
         }
         if (!space) {
           this.unsent.push(...this.#unsentIn(received))
+        }
+        // A version that can't be read can't be merged either. The record here counts as built on it from now on, so a
+        // change to it replaces that version on the server, instead of being rejected in every round without end.
+        for (const { id, seq } of unreadable) {
+          const entry = this.state.entries[id]
+          if (entry && (entry.space ?? '') === space && entry.seq < seq) {
+            entry.seq = seq
+            changed?.add(id)
+          }
         }
         for (const { seq, record } of received) {
           const copy = this.#receive(space, record, seq)
@@ -515,7 +546,9 @@ export class Engine {
       }
       await this.save(changed && [...changed].filter(id => this.state.entries[id]))
 
-      if (settled.has('') && !this.#hasUnsent('', tooLong) && this.#openShares(settled, broken, tooLong).length === 0) {
+      // Read again: one of them may have been written into during this round
+      blank = this.#blankNotes()
+      if (settled.has('') && !this.#hasUnsent('', tooLong, blank) && this.#openShares(settled, broken, tooLong).length === 0) {
         // Left on another device, as this sync just told
         await this.#forgetLeft()
         result.tooLong = tooLong.size
@@ -530,9 +563,27 @@ export class Engine {
     return space ? this.state.shares[space] ??= { epoch: null, cursor: 0 } : this.state
   }
 
-  #hasUnsent(space, tooLong) {
+  // blank: see #blankNotes. They are all in the own vault.
+  #hasUnsent(space, tooLong, blank) {
     return Object.entries(this.state.entries).some(([id, entry]) =>
-      entry.dirty && (entry.space ?? '') === space && tooLong.get(id) !== entry.record)
+      entry.dirty && (entry.space ?? '') === space && tooLong.get(id) !== entry.record && !blank?.has(id))
+  }
+
+  // New notes with nothing in them yet. They are not sent and don't count as unsent: one that is closed like that is
+  // deleted, and the other devices never need to hear of it. Rows and images are only looked at when there is such a note.
+  #blankNotes() {
+    const blank = new Set()
+    for (const [id, { record, seq, dirty, space }] of Object.entries(this.state.entries)) {
+      if (dirty && seq === 0 && !space && record.kind === 'note' && !isGone(record) && !getField(record, 'title') && !getField(record, 'body')) {
+        blank.add(id)
+      }
+    }
+    if (blank.size > 0) {
+      for (const record of ['item', 'image'].flatMap(kind => this.records(kind))) {
+        blank.delete(getField(record, 'note'))
+      }
+    }
+    return blank
   }
 
   #openShares(settled, broken, tooLong) {
@@ -541,13 +592,18 @@ export class Engine {
   }
 
   // Gives each part its `pushed`. The limits are for the whole request.
-  async #encryptChanges(parts, tooLong) {
+  async #encryptChanges(parts, tooLong, blank) {
     let [chars, count] = [0, 0]
+    // The `share` records first, so the server gives them lower numbers than the old records of the notes they are about,
+    // which are `gone` now. A device that learns of those then knows the share too, see #unsentIn.
+    const entries = Object.entries(this.state.entries)
+    const isShare = ([, entry]) => entry.record.kind === 'share'
+    const inOrder = [...entries.filter(isShare), ...entries.filter(entry => !isShare(entry))]
     for (const part of parts) {
       part.pushed = []
-      for (const [id, entry] of Object.entries(this.state.entries)) {
+      for (const [id, entry] of inOrder) {
         const { record, seq } = entry
-        if (!entry.dirty || (entry.space ?? '') !== part.space || tooLong.get(id) === record) {
+        if (!entry.dirty || (entry.space ?? '') !== part.space || tooLong.get(id) === record || blank.has(id)) {
           continue
         }
         if (count === MAX_PUSH) {

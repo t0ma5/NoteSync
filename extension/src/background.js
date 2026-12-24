@@ -27,6 +27,8 @@ async function open(link) {
     headers: { Authorization: `Bearer ${token}`, ...headers },
     body,
     credentials: 'omit',
+    // The code is never sent on to another address
+    redirect: 'error',
     signal: AbortSignal.timeout(path === 'sync' ? TIMEOUT : IMAGE_TIMEOUT)
   })
   engine.requestImage = async (method, id, share, bytes) => {
@@ -62,11 +64,14 @@ async function syncOnce() {
     const syncAll = () => syncWithImages(engine, engine.images, engine.requestImage)
     let result = await syncAll()
     const { unreadable } = result
+    // Both delete for good, so they need what the windows wrote during the sync: a note may be out of the bin again
     if (link.joined) {
+      await engine.load()
       await engine.deleteDoubles(link.joined)
       result = await syncAll()
       await setMeta('link', { code: link.code })
     }
+    await engine.load()
     await engine.emptyOldBin()
     await setMeta('imageFailures', engine.imageFailures.size > 0 ? [...engine.imageFailures] : undefined)
     if (result.imagesLeft) {

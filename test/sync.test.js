@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { encryptRecord } from '../extension/shared/crypto.js'
-import { getField, newId, orderBetween } from '../extension/shared/records.js'
+import { Engine } from '../extension/shared/engine.js'
+import { Clock, getField, newId, orderBetween } from '../extension/shared/records.js'
 import { contents, makeDevice, makeServer } from './helpers.js'
 
 async function pair() {
@@ -293,6 +294,112 @@ test('a sync without changes is one request', async () => {
   const before = server.requests
   await pc.sync()
   assert.equal(server.requests - before, 1)
+})
+
+test('a new note with nothing in it is not sent, and goes for good when it is closed', async () => {
+  const { server, pc, phone, syncAll } = await pair()
+  const empty = await pc.addNote('text')
+  const list = await pc.addNote('checklist', { tags: ['home'], pinned: true })
+  const text = await pc.addNote('text')
+  await pc.sync()
+  const before = server.requests
+  assert.equal((await pc.sync()).sent, 0)
+  assert.equal(server.requests - before, 1)
+  await phone.sync()
+  assert.equal(phone.records('note').length, 0)
+
+  assert.equal(await pc.discardEmpty(empty.id), true)
+  assert.deepEqual(Object.keys(pc.state.entries[empty.id].record.f), ['gone'])
+  // One row is enough, and so is a text that is typed while a sync runs
+  await pc.create('item', { note: list.id, text: 'Milk' })
+  assert.equal(await pc.discardEmpty(list.id), false)
+  const send = server.send.bind(server)
+  server.send = async request => {
+    const answer = await send(request)
+    server.send = send
+    await pc.update(text.id, { body: 'typed meanwhile' })
+    return answer
+  }
+  await pc.sync()
+  await phone.sync()
+  assert.deepEqual(phone.records('note').map(note => note.id).sort(), [list.id, text.id].sort())
+  assert.equal(body(phone, text.id), 'typed meanwhile')
+  await syncAll()
+})
+
+test('a note that was left empty goes to the bin when the server has it: another device may have written into it', async () => {
+  const { pc, phone, syncAll } = await pair()
+  const note = await pc.addNote('text', { title: 'x' })
+  await syncAll()
+  await pc.update(note.id, { title: '' })
+  await syncAll()
+  await phone.update(note.id, { body: 'written on the phone' })
+  await phone.sync()
+  // The PC has not heard of that when its window with the note is closed
+  assert.equal(await pc.discardEmpty(note.id, 5), true)
+  assert.equal(await pc.discardEmpty(note.id, 6), true)
+  await syncAll()
+  for (const device of [pc, phone]) {
+    assert.deepEqual([body(device, note.id), getField(device.get(note.id), 'trashed')], ['written on the phone', 5])
+  }
+  // Not for one with something in it, a shared one or one that is gone
+  assert.equal(await phone.discardEmpty(note.id), false)
+  const shared = await pc.shareNote((await pc.addNote('text', { title: 'a' })).id)
+  await pc.update(shared, { title: '' })
+  assert.equal(await pc.discardEmpty(shared), false)
+  await pc.delete(note.id)
+  assert.equal(await pc.discardEmpty(note.id), false)
+  assert.equal(await pc.discardEmpty('missing'), false)
+})
+
+test('the share goes out before the old note is deleted, so unsent rows survive a restart in between', async () => {
+  const { server, pc, phone } = await pair()
+  const list = await pc.addNote('checklist', { title: 'Big' })
+  await pc.createAll('item', Array.from({ length: 120 }, (_, i) => ({ note: list.id, text: `row ${i}`, order: `V${String(i).padStart(3, '0')}` })))
+  await pc.sync()
+  await phone.sync()
+  await phone.create('item', { note: list.id, text: 'written on the phone', order: 'W' })
+  await pc.shareNote(list.id)
+  // Too much for one request, and only the first one gets through
+  const send = pc.send
+  let requests = 0
+  pc.send = request => ++requests > 1 ? Promise.reject(new Error('connection lost')) : send(request)
+  await assert.rejects(pc.sync())
+  await phone.sync()
+  // The browser stops the background script, or Android the app
+  const restarted = new Engine({ state: structuredClone(phone.state), clock: new Clock(phone.clock.device, phone.clock.last), encryptKey: phone.encryptKey, send: phone.send })
+  pc.send = send
+  await pc.sync()
+  await restarted.sync()
+  await restarted.deleteLostRows()
+  await restarted.sync()
+  const row = restarted.records('item').find(item => getField(item, 'text') === 'written on the phone')
+  assert.ok(row && restarted.records('note').some(note => note.id === getField(row, 'note')))
+})
+
+test('a stamp from too far ahead is not taken', async () => {
+  const now = 1_800_000_000_000
+  const server = await makeServer()
+  const [pc, phone] = [makeDevice(server, { time: () => now }), makeDevice(server, { time: () => now })]
+  const { id } = await pc.addNote('text', { title: 'a' })
+  await pc.sync()
+  const push = async stamp => {
+    const record = { id: newId(), kind: 'note', f: { title: ['from a changed app', stamp] } }
+    await server.send({ epoch: pc.state.epoch, since: 0, push: [{ id: record.id, base: 0, data: await encryptRecord(server.keys.encryptKey, record) }] })
+    return record.id
+  }
+  // 50 years and one millisecond ahead, and the highest there is: after that one no device could make a higher one
+  const refused = [await push('173a3j7k10000devicea1'), await push('z'.repeat(21))]
+  const taken = await push('173a3j7k00000devicea1')
+  assert.equal((await phone.sync()).unreadable, 2)
+  assert.deepEqual(refused.map(recordId => phone.get(recordId)), [undefined, undefined])
+  assert.equal(getField(phone.get(taken), 'title'), 'from a changed app')
+  await phone.update(id, { title: 'b' })
+  const stamp = phone.get(id).f.title[1]
+  assert.ok(stamp.length === 21 && stamp.startsWith('173a3j7k00001'), stamp)
+  await phone.sync()
+  await pc.sync()
+  assert.equal(getField(pc.get(id), 'title'), 'b')
 })
 
 // Three devices edit, tick, move and delete at random, are offline half of the time and lose answers.

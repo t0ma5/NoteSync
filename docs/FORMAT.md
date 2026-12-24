@@ -51,7 +51,8 @@ its own. Its code is like a pairing code, but starts with `TNS1`.
   their `share` record.
 - Sharing moves a note: the note, its rows and images get new ids in the shared vault, the old ones become `gone`.
   A device that has unsent changes in the old note keeps its version as a note of its own once it has the `share` record with
-  that `was`.
+  that `was`. So a device pushes its `share` records before everything else of its own vault: they get lower numbers on the
+  server than the `gone` records, and no device learns of those without the share.
 - Deleting a shared note empties `key` in the own `share` record, and the devices forget the note. The others keep it.
 - When both sides changed the same lines of a text, the version that loses becomes a note in the own vault of whoever
   finds out.
@@ -62,13 +63,32 @@ its own. Its code is like a pairing code, but starts with `TNS1`.
 21 characters, compared as text: time in ms (base 36, 9 characters), counter (base 36, 4), device id (8).
 A device never makes a stamp lower than one it has already seen.
 
+A stamp whose time is more than 50 years (of 365 days) ahead of the device's own clock is not taken, from the server or
+from a backup: after the highest stamp there is no next one, so a single one from a changed app would stop every device
+that has seen it. A clock that is wrong by days or years is fine.
+
 ## Merging
 
 - For each field the higher stamp wins. The order in which changes arrive doesn't matter.
 - `gone` always wins.
 - A note is deleted for good after 30 days in the bin, by a device with a server only right after a sync: another one may have
   taken it out.
-- A record that is no list of `[value, stamp]` is skipped. The extension also skips single fields with the wrong type.
+- A note of the own vault that was never sent and has no title, no text, no rows and no images is not sent. Closed like
+  that, it is deleted for good. An empty note that the server has goes to the bin instead: another device may have
+  written into it.
+- A record from the server or from a backup is skipped when `id` or `kind` is no text, or when a field is not a list of
+  exactly `[value, stamp]` with a stamp as described above. In a record that is taken, a known field that holds something
+  else than it should is dropped, on both sides alike:
+
+  | holds | fields |
+  |---|---|
+  | text | `type`, `title`, `body`, `text`, `note`, `order`, `repeat`, `conflictOf`, `key`, `name`, `was` |
+  | number | `created`, `trashed`, `remind`, `count`, `width`, `height`, `size` |
+  | `true` or `false` | `pinned`, `readOnly`, `done`, `gone` |
+  | list of texts | `tags` |
+
+- When the version on the server can't be read, a device counts its own copy as built on that version. Its next change
+  is then stored and replaces it, instead of being rejected again and again.
 - `body` is special, so no text gets lost. When two devices changed it since they last agreed, the device that finds out
   merges line by line. If both changed the same lines, the later version stays and the earlier one becomes a note
   of its own with `conflictOf`.
@@ -125,6 +145,9 @@ the server deletes the file.
 
 A device sends its files before the records, at most 6 files in one sync, and gets the ones it is missing after it. With a
 new `epoch` it sends all files again, and the admin adds the people again.
+
+A file that could not be sent or got is tried again after 20 seconds, then after twice as long each time, up to an hour.
+A device remembers that between starts, and forgets it with a new pairing code or a new `epoch`.
 
 ## Backup files
 

@@ -1,6 +1,6 @@
 // Reads backups of this app and of Tomato Notes 1.4, and writes this app's own
 import { decryptBytes, encryptBytes, fromBase64, toBase64 } from '../shared/crypto.js'
-import { getField, newId, orderBetween, withFields } from '../shared/records.js'
+import { checkRecord, getField, newId, orderBetween, withFields } from '../shared/records.js'
 
 const FORMAT = 'notesync'
 const ID_BYTES = 20
@@ -35,7 +35,7 @@ export async function makeBackup(engine, key) {
 
 export const LOCKED = 'locked'
 
-async function importOwn(engine, lines, isEncrypted, key) {
+async function importOwn(engine, lines, isEncrypted, key, now) {
   const read = async line => {
     const bytes = fromBase64(lines[line - 1])
     return isEncrypted ? decryptBytes(key, `backup|${line}`, bytes) : bytes
@@ -50,6 +50,12 @@ async function importOwn(engine, lines, isEncrypted, key) {
     return isEncrypted ? LOCKED : null
   }
   if (!Array.isArray(records) || !records.every(isRecord)) {
+    return null
+  }
+  try {
+    // A file can come from anywhere, so the same checks as for what the server sends
+    records = records.map(record => checkRecord(record, now))
+  } catch {
     return null
   }
   const changed = new Set(await engine.adopt(records))
@@ -86,8 +92,7 @@ export async function openTomatoBackup(text, password) {
 
 const isRecord = record => typeof record?.id === 'string' && /^[0-9a-z]{20}$/.test(record.id) && typeof record.kind === 'string' &&
   (record.space === undefined || (typeof record.space === 'string' && /^[0-9a-z]{20}$/.test(record.space))) &&
-  record.f !== null && typeof record.f === 'object' &&
-  Object.values(record.f).every(field => Array.isArray(field) && typeof field[1] === 'string' && /^[0-9a-z]{21}$/.test(field[1]))
+  record.f !== null && typeof record.f === 'object'
 
 function readHeader(line) {
   try {
@@ -99,11 +104,11 @@ function readHeader(line) {
 }
 
 // Returns the number of notes added or changed, null when the text is not a backup, or LOCKED when it needs another key
-export async function importBackup(engine, text, key = null) {
+export async function importBackup(engine, text, key = null, now = Date.now()) {
   const lines = text.trim().split('\n')
   const header = readHeader(lines[0])
   if (header) {
-    return importOwn(engine, lines, header.encrypted === true, key)
+    return importOwn(engine, lines, header.encrypted === true, key, now)
   }
   let data
   try {

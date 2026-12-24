@@ -180,7 +180,8 @@ test('someone in a shared note can not reach other notes', async () => {
   const { pc, friend, id, share } = await group()
   const mine = pc.records('note').find(note => getField(note, 'title') === 'Private')
   // A changed app that puts records with my ids, or keys of its own, into the shared note
-  const stamp = '1zzzzzzzz0000evilevil'
+  // Later than anything of mine, but not so far ahead that it is refused for that alone
+  const stamp = `${(Date.now() + 86400_000).toString(36).padStart(9, '0')}0000evilevil`
   for (const [recordId, kind] of [[mine.id, 'note'], [share.replace(/^./, c => c === 'a' ? 'b' : 'a'), 'share']]) {
     friend.state.entries[recordId] = {
       record: { id: recordId, kind, f: { title: ['changed', stamp], body: ['changed', stamp], key: [toBase64Url(newVaultKey()), stamp] } },
@@ -195,6 +196,27 @@ test('someone in a shared note can not reach other notes', async () => {
   await pc.sync()
   await friend.sync()
   assert.equal(getField(friend.get(id), 'title'), 'still works')
+})
+
+test('someone in a shared note can not push the clocks of the others to the end', async () => {
+  const { pc, phone, friend, id, syncAll } = await group()
+  const mine = pc.records('note').find(note => getField(note, 'title') === 'Private')
+  // A changed app that gives a field the highest stamp there is
+  const entry = friend.state.entries[id]
+  entry.record = { ...entry.record, f: { ...entry.record.f, title: ['frozen', 'z'.repeat(21)] } }
+  entry.dirty = true
+  await friend.sync()
+  assert.equal((await pc.sync()).unreadable, 1)
+  assert.ok(pc.clock.last < '2')
+  // My own notes go on as before, and so does the shared one
+  await pc.update(mine.id, { body: 'edited after that' })
+  await pc.update(id, { title: 'Still mine to rename' })
+  assert.equal(pc.state.entries[mine.id].record.f.body[1].length, 21)
+  // My change replaces the version that nobody can read, so my phone never sees that one
+  await pc.sync()
+  assert.equal((await phone.sync()).unreadable, 0)
+  assert.equal(getField(phone.get(mine.id), 'body'), 'edited after that')
+  assert.equal(getField(phone.get(id), 'title'), 'Still mine to rename')
 })
 
 test('many shared notes stay one request, and the server can lose everything', async () => {

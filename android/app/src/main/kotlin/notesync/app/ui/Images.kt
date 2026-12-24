@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
-import android.webkit.MimeTypeMap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,6 +60,7 @@ import notesync.app.data.Notes
 import notesync.app.data.Record
 import notesync.app.data.TEXT
 import notesync.app.data.decodeImage
+import notesync.app.data.imageEnding
 import notesync.app.data.newId
 import notesync.app.data.prepareImage
 import notesync.app.saveToDownloads
@@ -126,8 +126,8 @@ suspend fun Context.addImages(notes: Notes, noteId: String?, uris: List<Uri>, me
             failed++
             continue
         }
-        // A new note that was closed meanwhile is gone, because it was still empty
-        val note = target?.takeIf { notes.get(it) != null } ?: notes.addNote(TEXT, null)
+        // A new note that was closed meanwhile is gone or in the bin, because it was still empty
+        val note = target?.takeIf { notes.get(it)?.number("trashed") == 0L } ?: notes.addNote(TEXT, null)
         target = note
         notes.addImage(note, id, image)
     }
@@ -135,6 +135,13 @@ suspend fun Context.addImages(notes: Notes, noteId: String?, uris: List<Uri>, me
         messages.show(getString(R.string.image_failed))
     }
     return target.takeIf { failed < uris.size }
+}
+
+// The name and the type an image gets as a file in the downloads. What its record says comes from others and could be
+// anything, so only the endings that imageEnding knows are used.
+fun savedAs(image: Record): Pair<String, String> {
+    val ending = imageEnding(image.text("type"))
+    return "notesync-${image.id.take(6)}.$ending" to if (ending == "bin") "application/octet-stream" else "image/$ending"
 }
 
 // Null until its file has arrived. Read again when others arrive.
@@ -191,8 +198,7 @@ fun ImageBox(notes: Notes, image: Record, readOnly: Boolean, scope: CoroutineSco
     }
     val save = {
         scope.launch {
-            val type = image.text("type")
-            val name = "notesync-${image.id.take(6)}.${MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: "webp"}"
+            val (name, type) = savedAs(image)
             val isSaved = canSaveToDownloads && withContext(Dispatchers.IO) {
                 notes.images.read(image.id)?.let { bytes -> saveToDownloads(context, name, type) { it.write(bytes) } } == true
             }

@@ -45,5 +45,27 @@
     ]
   ],
   "tags": [["call Mika #work and (#home)", ["work", "home"]], ["#Trip-2026 #trip_a #äiti #ışık", ["Trip-2026", "trip_a", "äiti", "ışık"]], ["# Heading\n## Two\nC# a#b https://a.fi/#part #1 # x", []], ["#fff #a1b2c3 #AAAAAA #b2b #dad", ["b2b", "dad"]], ["> said #them\n#me\n```\n#include\n```\n#after", ["me", "after"]], ["#a,#b #c.", ["a", "c"]]],
-  "rows": [["Milk\n\n Bread ", [["Milk", false], ["Bread", false]]], ["- Milk\n* Bread\n• Eggs\n2. Salt\n3) Oil", [["Milk", false], ["Bread", false], ["Eggs", false], ["Salt", false], ["Oil", false]]], ["- [ ] Milk\r\n- [x] Bread\n[X] Eggs", [["Milk", false], ["Bread", true], ["Eggs", true]]], ["- one line stays", [["- one line stays", false]]], ["2 eggs\n1.5 l milk\n-5 degrees", [["2 eggs", false], ["1.5 l milk", false], ["-5 degrees", false]]], [" \n ", []], ["- a\u2028b\u0085c\n- d", [["a", false], ["b", false], ["c", false], ["d", false]]]]
+  "rows": [["Milk\n\n Bread ", [["Milk", false], ["Bread", false]]], ["- Milk\n* Bread\n• Eggs\n2. Salt\n3) Oil", [["Milk", false], ["Bread", false], ["Eggs", false], ["Salt", false], ["Oil", false]]], ["- [ ] Milk\r\n- [x] Bread\n[X] Eggs", [["Milk", false], ["Bread", true], ["Eggs", true]]], ["- one line stays", [["- one line stays", false]]], ["2 eggs\n1.5 l milk\n-5 degrees", [["2 eggs", false], ["1.5 l milk", false], ["-5 degrees", false]]], [" \n ", []], ["- a\u2028b\u0085c\n- d", [["a", false], ["b", false], ["c", false], ["d", false]]]],
+  "records": {
+    "now": 1800000000000,
+    "cases": [
+      [{"type": ["text", "0mywpiww00000devicea1"], "title": ["a", "0mywpiww00000devicea1"], "body": ["", "0mywpiww00000devicea1"], "tags": [["x"], "0mywpiww00000devicea1"], "pinned": [true, "0mywpiww00000devicea1"], "order": ["V", "0mywpiww00000devicea1"], "created": [1, "0mywpiww00000devicea1"], "trashed": [0, "0mywpiww00000devicea1"], "readOnly": [false, "0mywpiww00000devicea1"], "remind": [0, "0mywpiww00000devicea1"], "repeat": ["", "0mywpiww00000devicea1"], "conflictOf": ["x", "0mywpiww00000devicea1"], "note": ["x", "0mywpiww00000devicea1"], "text": ["x", "0mywpiww00000devicea1"], "done": [false, "0mywpiww00000devicea1"], "count": [-2.5, "0mywpiww00000devicea1"], "width": [1, "0mywpiww00000devicea1"], "height": [1, "0mywpiww00000devicea1"], "size": [1, "0mywpiww00000devicea1"], "key": ["", "0mywpiww00000devicea1"], "name": ["", "0mywpiww00000devicea1"], "was": ["", "0mywpiww00000devicea1"], "gone": [false, "0mywpiww00000devicea1"], "unknown": [{"a": [1]}, "0mywpiww00000devicea1"]},
+        ["body", "conflictOf", "count", "created", "done", "gone", "height", "key", "name", "note", "order", "pinned", "readOnly", "remind", "repeat", "size", "tags", "text", "title", "trashed", "type", "unknown", "was", "width"]],
+      [{"title": [5, "0mywpiww00000devicea1"], "body": [null, "0mywpiww00000devicea1"], "tags": ["x", "0mywpiww00000devicea1"], "trashed": ["0", "0mywpiww00000devicea1"], "pinned": ["true", "0mywpiww00000devicea1"], "gone": ["true", "0mywpiww00000devicea1"], "done": [1, "0mywpiww00000devicea1"], "count": [true, "0mywpiww00000devicea1"], "created": [[1], "0mywpiww00000devicea1"], "note": [{}, "0mywpiww00000devicea1"], "extra": [1, "0mywpiww00000devicea1"]}, ["extra"]],
+      [{"tags": [["a", 1], "0mywpiww00000devicea1"], "order": ["V", "0mywpiww00000devicea1"]}, ["order"]],
+      [{}, []],
+      [{"title": ["x", "173a3j7k00000devicea1"]}, ["title"]],
+      [{"title": ["x", "173a3j7k10000devicea1"]}, null],
+      [{"title": ["x", "zzzzzzzzzzzzzzzzzzzzz"]}, null],
+      [{"title": ["x", "0mywpiww00000devicea1", 1]}, null],
+      [{"title": ["x"]}, null],
+      [{"title": null}, null],
+      [{"title": "x"}, null],
+      [{"title": {"0": "x", "1": "0mywpiww00000devicea1"}}, null],
+      [{"title": ["x", 5]}, null],
+      [{"title": ["x", 123456789012345678901]}, null],
+      [{"title": ["x", "0MYWPIWW00000devicea1"]}, null],
+      [{"title": ["x", "0mywpiww00000devicea"]}, null]
+    ]
+  }
 }

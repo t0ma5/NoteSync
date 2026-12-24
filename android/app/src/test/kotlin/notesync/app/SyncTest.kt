@@ -27,6 +27,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import notesync.app.data.CHECKLIST
 import notesync.app.data.Clock
+import notesync.app.data.Field
 import notesync.app.data.Http
 import notesync.app.data.Joined
 import notesync.app.data.Keys
@@ -57,7 +58,7 @@ fun makeCode(server: String, key: ByteArray = ByteArray(32) { it.toByte() }): St
 }
 
 // Does what worker/src/ does, in memory
-private class FakeServer : Transport {
+class FakeServer : Transport {
     private class Vault(var epoch: String = "one") {
         val stored = mutableMapOf<String, Pair<Long, String>>()
         val images = mutableMapOf<String, ByteArray>()
@@ -158,6 +159,7 @@ private class Link : LinkStore {
     override var code: String? = null
     override var joined: Set<String>? = null
     override var status = SyncStatus()
+    override var imageFailures: String? = null
 }
 
 private class Device(transport: Transport, scope: CoroutineScope = CoroutineScope(StandardTestDispatcher())) {
@@ -381,6 +383,7 @@ class SyncTest {
     fun `rows added to a note that was deleted for good go too`() = runBlocking {
         connect()
         val id = pc.notes.addNote(CHECKLIST, null)
+        pc.notes.update(id, "title" to "a")
         syncAll()
         pc.notes.delete(listOf(id))
         phone.notes.addRows(id, "late")
@@ -610,6 +613,106 @@ class SyncTest {
         phone.sync.sync()
         assertEquals(1, server.requests - requests)
         assertNull(phone.sync.status.problem)
+        // Also not after a restart of the app
+        val restarted = Sync(phone.notes, phone.link, CoroutineScope(StandardTestDispatcher()), server)
+        restarted.sync()
+        assertEquals(2, server.requests - requests)
+        // Another server may have it: after connecting it is asked for again, and missing again
+        assertTrue(phone.link.imageFailures!!.startsWith(image))
+        restarted.disconnect()
+        assertNull(phone.link.imageFailures)
+        restarted.connect(CODE)
+        assertTrue(phone.link.imageFailures!!.startsWith(image))
+    }
+
+    @Test
+    fun `a new note with nothing in it is not sent, and one the server has goes to the bin when it is left empty`() = runBlocking {
+        connect()
+        val empty = pc.notes.addNote(TEXT, "home")
+        val list = pc.notes.addNote(CHECKLIST, null)
+        assertTrue(pc.notes.unsent().isEmpty())
+        val requests = server.requests
+        pc.sync.sync()
+        phone.sync.sync()
+        assertEquals(2, server.requests - requests)
+        assertTrue(phone.notes.list().isEmpty())
+        // Closed like that, it is gone for good. One row is enough to be sent.
+        pc.notes.deleteIfEmpty(empty)
+        assertNull(pc.notes.get(empty))
+        pc.notes.addRows(list, "Milk")
+        pc.notes.deleteIfEmpty(list)
+        syncAll()
+        assertEquals(listOf(list), phone.notes.list().map { it.id })
+
+        // Emptied again after it was sent, and written into on the phone before the PC hears of it
+        val id = pc.addText("x")
+        syncAll()
+        pc.notes.update(id, "body" to "")
+        syncAll()
+        phone.notes.update(id, "body" to "written on the phone")
+        phone.sync.sync()
+        pc.notes.deleteIfEmpty(id, 5)
+        pc.notes.deleteIfEmpty(id, 6)
+        syncAll()
+        for (device in listOf(pc, phone)) {
+            assertEquals("written on the phone" to 5L, device.notes.get(id)!!.run { text("body") to number("trashed") })
+        }
+        // Not a shared one
+        val shared = pc.notes.shareNote(pc.addText("a"))
+        pc.notes.update(shared, "body" to "")
+        pc.notes.deleteIfEmpty(shared)
+        assertEquals(0L, pc.notes.get(shared)!!.number("trashed"))
+    }
+
+    @Test
+    fun `the share goes out before the old note is deleted, so unsent rows survive a restart in between`() = runBlocking {
+        connect()
+        val list = pc.notes.addNote(CHECKLIST, null)
+        pc.notes.addRows(list, List(120) { "row $it" }.joinToString("\n"))
+        syncAll()
+        phone.notes.addRows(list, "written on the phone")
+        pc.notes.shareNote(list)
+        // Too much for one request, and only the first one gets through
+        server.beforeAnswer = { server.failure = IOException("connection lost") }
+        pc.sync.sync()
+        assertEquals(Problem.OFFLINE, pc.sync.status.problem)
+        server.failure = null
+        phone.sync.sync()
+        // Android stops the app
+        val notes = Notes(phone.memory.saved.values.toList(), Clock(newDeviceId()), phone.memory, phone.memory.sync!!)
+        val restarted = Sync(notes, phone.link, CoroutineScope(StandardTestDispatcher()), server)
+        pc.sync.sync()
+        restarted.sync()
+        assertNull(restarted.status.problem)
+        assertTrue(notes.records("item").any { it.text("text") == "written on the phone" && notes.get(it.text("note")) != null })
+    }
+
+    // Puts a record on the server as a changed app could. base: the number of the version it replaces.
+    private suspend fun push(record: Record, base: Long) {
+        val pairing = readCode(PAIRING, CODE)!!
+        val keys = Keys(pairing.vaultKey)
+        val change = JsonObject(mapOf("id" to JsonPrimitive(record.id), "base" to JsonPrimitive(base), "data" to JsonPrimitive(keys.encrypt(record))))
+        server.send(pairing, keys, JsonObject(mapOf("epoch" to JsonPrimitive("one"), "since" to JsonPrimitive(0), "push" to JsonArray(listOf(change)))).toString())
+    }
+
+    @Test
+    fun `a stamp from too far ahead is not taken, and a version that can not be read is replaced`() = runBlocking {
+        connect()
+        val id = pc.addText("a")
+        syncAll()
+        // The highest stamp there is: after that one no device could make a higher one
+        push(Record(id, "note", mapOf("title" to Field(JsonPrimitive("frozen"), "z".repeat(21)))), pc.memory.saved.getValue(id).seq)
+        phone.sync.sync()
+        assertEquals(Problem.UNREADABLE, phone.sync.status.problem)
+        assertEquals("a", phone.notes.get(id)!!.text("body"))
+        phone.notes.update(id, "body" to "b")
+        assertTrue(phone.notes.get(id)!!.f.getValue("body").stamp < "2")
+        // Built on the version nobody can read, so it is taken and not rejected without end
+        val requests = server.requests
+        phone.sync.sync()
+        assertEquals(1, server.requests - requests)
+        syncAll()
+        assertEquals("b" to "", pc.notes.get(id)!!.run { text("body") to text("title") })
     }
 
     // Run by tools/cross-check.mjs, which plays the PC with the code of the extension and starts the real Worker

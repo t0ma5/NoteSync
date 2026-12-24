@@ -6,7 +6,7 @@ import { askNote, askReminder, backupIfDue, isBackupOn, isDue, remindTime, saveB
 import { renderMarkdown, setTask } from './markdown.js'
 import { addImages, forgetImages, isImage, showImages } from './pictures.js'
 import { openNotes, tellBackground } from './storage.js'
-import { addShared, askToShare, backupKey, isAdmin, showPeople, showShareCode, showSync, startSync } from './sync.js'
+import { addShared, askToShare, backupKey, isAdmin, showPeople, showShareCode, showSync, startSync, syncNow } from './sync.js'
 
 const PINNED_ROWS = 12
 
@@ -32,11 +32,14 @@ const isTag = (a, b) => a.toLowerCase() === b?.toLowerCase()
 const isTrashed = note => Boolean(getField(note, 'trashed'))
 const isPinned = note => Boolean(getField(note, 'pinned'))
 
+// The rows and images of each note, read once for every refresh: looking them up for each note takes too long with many
 let rowsByNote = new Map()
+let imagesByNote = new Map()
 const rowsOf = id => rowsByNote.get(id) ?? []
+const imagesOf = id => imagesByNote.get(id) ?? []
 
 function readRows() {
-  rowsByNote = Map.groupBy(engine.records('item').sort(compareOrder), item => getField(item, 'note'))
+  [rowsByNote, imagesByNote] = ['item', 'image'].map(kind => Map.groupBy(engine.records(kind).sort(compareOrder), record => getField(record, 'note')))
 }
 
 const sortedNotes = () => engine.records('note').filter(note => !isTrashed(note))
@@ -252,7 +255,7 @@ function noteInfo(note) {
   const count = openRows(note).length
   const progress = typeOf(note) === 'checklist' && rows.length > 0 && (count === 0 ? 'Done' : `${count} open`)
   const reminder = remindTime(note) > Date.now() && showTime(remindTime(note))
-  const pictures = engine.imagesOf(note.id).length
+  const pictures = imagesOf(note.id).length
   const images = pictures > 0 && `${pictures} ${pictures === 1 ? 'image' : 'images'}`
   return [shared, reminder, images, progress].filter(Boolean).join(' \u00b7 ')
 }
@@ -260,7 +263,7 @@ function noteInfo(note) {
 // Without a title the first words of the note stand in
 function nameOf(note) {
   const words = titleOf(note) || (getField(note, 'body') ?? '').trim().split('\n')[0].replace(/^[#>\-*\s]+/, '').slice(0, 80) ||
-    getField(rowsOf(note.id)[0] ?? { f: {} }, 'text') || (engine.imagesOf(note.id).length > 0 && 'Image')
+    getField(rowsOf(note.id)[0] ?? { f: {} }, 'text') || (imagesOf(note.id).length > 0 && 'Image')
   return words || h('span', { className: 'untitled' }, 'Untitled')
 }
 
@@ -327,7 +330,7 @@ function renderList() {
   const notes = visibleNotes()
   const focused = document.activeElement?.dataset?.key
   const wanted = notes.map(note => {
-    const looks = JSON.stringify([showBin, isDue(note), engine.imagesOf(note.id).length, note.f, rowsOf(note.id).map(row => [row.id, row.f])])
+    const looks = JSON.stringify([showBin, isDue(note), imagesOf(note.id).length, note.f, rowsOf(note.id).map(row => [row.id, row.f])])
     const shown = shownEntries.get(note.id)
     if (shown?.looks === looks) {
       return shown.entry
@@ -420,9 +423,13 @@ async function finishRenames() {
 
 async function deleteIfEmpty(id) {
   const note = engine.get(id)
-  const isEmpty = note && !getField(note, 'gone') && !engine.isShared(id) && !titleOf(note) && !getField(note, 'body') && rowsOf(id).length === 0 && engine.imagesOf(id).length === 0
-  if (isEmpty && !receiving.has(id)) {
-    await engine.delete(id)
+  if (!note || titleOf(note) || getField(note, 'body') || receiving.has(id)) {
+    return
+  }
+  // Whether the server has the note is only certain in what is stored: this window may have missed the last sync
+  await engine.load()
+  if (!receiving.has(id)) {
+    await engine.discardEmpty(id)
   }
 }
 
@@ -641,36 +648,71 @@ function buildRow(row) {
   return { element, text, box }
 }
 
+// Sharing waits for a sync. Not a second time meanwhile.
+let sharing = false
+
 async function share(id) {
   let shared = id
   if (!engine.isShared(id)) {
-    if (!await askToShare()) {
+    if (sharing || !await askToShare()) {
       return
     }
-    // Saves a row that is typed but not added yet, and removes a note that is still empty
-    await closeEditor()
-    if (!engine.records('note').some(note => note.id === id)) {
-      showMessage('There is nothing to share yet')
+    sharing = true
+    try {
+      shared = await moveToShared(id)
+    } finally {
+      sharing = false
+    }
+    if (!shared) {
       return
     }
-    // It gets a new id, and so do its images
-    const files = new Map()
-    for (const image of engine.imagesOf(id)) {
-      files.set(image.id, await engine.images.read(image.id))
-    }
-    if ([...files.values()].includes(undefined)) {
-      showMessage('Some images are still loading. Try again in a moment.')
-      return
-    }
-    const newIds = new Map([...files.keys()].map(old => [old, newId()]))
-    for (const [old, bytes] of files) {
-      await engine.images.save(newIds.get(old), bytes)
-    }
-    shared = await engine.shareNote(id, newIds)
     refreshNow()
     openEditor(shared)
   }
   await showShareCode(engine, shared)
+}
+
+// Resolves to the new id of the note, or null when it was not shared
+async function moveToShared(id) {
+  const isHere = () => engine.records('note').some(note => note.id === id && !isTrashed(note))
+  // Saves a row that is typed but not added yet, and removes a note that is still empty
+  await closeEditor()
+  if (!isHere()) {
+    showMessage('There is nothing to share yet')
+    return null
+  }
+  // Sharing moves the note as it is here, so what the other devices wrote into it has to be here first
+  showMessage('Syncing…')
+  const problem = await syncNow(engine)
+  refreshNow()
+  if (problem) {
+    showMessage(problem === 'refused' ? 'Not shared: the server refused this code' : 'Not shared: the server can’t be reached')
+    return null
+  }
+  const changedElsewhere = 'This note was deleted or shared on another device'
+  if (!isHere()) {
+    showMessage(changedElsewhere)
+    return null
+  }
+  // It gets a new id, and so do its images
+  const files = new Map()
+  for (const image of engine.imagesOf(id)) {
+    files.set(image.id, await engine.images.read(image.id))
+  }
+  if ([...files.values()].includes(undefined)) {
+    showMessage('Some images are still loading. Try again in a moment.')
+    return null
+  }
+  const newIds = new Map([...files.keys()].map(old => [old, newId()]))
+  for (const [old, bytes] of files) {
+    await engine.images.save(newIds.get(old), bytes)
+  }
+  // A sync can have come in while the files were copied
+  if (!isHere()) {
+    showMessage(changedElsewhere)
+    return null
+  }
+  return engine.shareNote(id, newIds)
 }
 
 function noteMenu(id) {

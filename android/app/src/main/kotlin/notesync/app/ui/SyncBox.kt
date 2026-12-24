@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.PersistableBundle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
@@ -234,24 +235,45 @@ fun BackupCodeBox(scope: CoroutineScope, onClose: () -> Unit, onKeys: suspend (K
         }
     }
 
-// onShared: gets the new id of the note once it is shared
+// onShared: gets the new id of the note once it is shared. scope must outlive the box: the sync before the sharing goes
+// on when the box is closed. Only the sharing itself is given up then.
 @Composable
-fun ShareBox(notes: Notes, sync: Sync, noteId: String, messages: Messages, onSetUp: () -> Unit, onShared: (String) -> Unit, onClose: () -> Unit) {
+fun ShareBox(
+    notes: Notes, sync: Sync, noteId: String, scope: CoroutineScope, messages: Messages,
+    onSetUp: () -> Unit, onShared: (String) -> Unit, onClose: () -> Unit,
+) {
     val title = stringResource(R.string.share)
     val code = sync.shareCode(noteId)
-    val scope = rememberCoroutineScope()
+    val box = rememberCoroutineScope()
     val stillLoading = stringResource(R.string.images_loading)
+    val noServer = stringResource(R.string.share_no_server)
+    val codeRefused = stringResource(R.string.share_code_refused)
+    val changedElsewhere = stringResource(R.string.share_changed_elsewhere)
     var isBusy by remember { mutableStateOf(false) }
     val share = {
         if (!isBusy) {
             isBusy = true
-            scope.launch {
-                val newIds = notes.copyImages(noteId)
-                if (newIds == null) {
-                    messages.show(stillLoading)
+            box.launch {
+                // Sharing moves the note as it is here, so what the other devices wrote into it has to be here first
+                scope.launch { sync.sync() }.join()
+                val isHere = { notes.get(noteId)?.number("trashed") == 0L && !notes.isShared(noteId) }
+                val problem = when {
+                    sync.status.problem == Problem.OFFLINE -> noServer
+                    sync.status.problem == Problem.REFUSED -> codeRefused
+                    !isHere() -> changedElsewhere
+                    else -> null
+                }
+                val newIds = if (problem == null) notes.copyImages(noteId) else null
+                val tell = { text: String ->
+                    messages.show(text)
                     onClose()
-                } else {
-                    onShared(notes.shareNote(noteId, newIds))
+                }
+                when {
+                    problem != null -> tell(problem)
+                    newIds == null -> tell(stillLoading)
+                    // A sync can have come in while the files were copied
+                    !isHere() -> tell(changedElsewhere)
+                    else -> onShared(notes.shareNote(noteId, newIds))
                 }
                 isBusy = false
             }
@@ -259,8 +281,10 @@ fun ShareBox(notes: Notes, sync: Sync, noteId: String, messages: Messages, onSet
     }
     when {
         !sync.isLinked -> Question(title, stringResource(R.string.share_needs_sync), stringResource(R.string.set_up), onClose, onSetUp)
-        code == null -> Question(stringResource(R.string.share_question), stringResource(R.string.share_text), title, onClose, share)
-        else -> GiveCodeBox(title, stringResource(R.string.share_code_text), code, messages, onClose)
+        code != null -> GiveCodeBox(title, stringResource(R.string.share_code_text), code, messages, onClose)
+        // Closing it gives up the sharing
+        isBusy -> ActionBox(title, stringResource(R.string.syncing), onClose, listOf(Action(stringResource(R.string.cancel), onClick = onClose)))
+        else -> Question(stringResource(R.string.share_question), stringResource(R.string.share_text), title, onClose, share)
     }
 }
 
@@ -276,7 +300,10 @@ private fun GiveCodeBox(title: String, text: String, code: String, messages: Mes
             Action(stringResource(R.string.close), onClick = onClose),
             Action(stringResource(R.string.copy_code)) {
                 scope.launch {
-                    clipboard.setClipEntry(ClipData.newPlainText(null, code).toClipEntry())
+                    // Not to be shown in the preview of what was copied, where Android has one
+                    val clip = ClipData.newPlainText(null, code)
+                    clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                    clipboard.setClipEntry(clip.toClipEntry())
                     messages.show(resources.getString(R.string.copied))
                 }
             },

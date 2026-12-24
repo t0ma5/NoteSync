@@ -133,6 +133,9 @@ class NotesApp : Application(), LinkStore {
     override var status: SyncStatus
         get() = SyncStatus(settings.getLong("syncTime", 0).takeIf { it > 0 }, Problem.entries.find { it.name == settings.getString("syncProblem", null) }, settings.getBoolean("admin", false))
         set(value) = settings.edit().putLong("syncTime", value.time ?: 0).putString("syncProblem", value.problem?.name).putBoolean("admin", value.admin).apply()
+    override var imageFailures: String?
+        get() = settings.getString("imageFailures", null)
+        set(value) = settings.edit().putString("imageFailures", value).apply()
 
     fun syncNow(): Job = scope.launch { sync?.sync() }
 

@@ -57,9 +57,10 @@ class Keys(vaultKey: ByteArray) {
     fun encrypt(record: Record, iv: ByteArray = newIv()): String =
         Base64.getEncoder().encodeToString(encryptBytes("v1|${record.id}", record.toJson().toString().toByteArray(), iv))
 
-    fun decrypt(id: String, data: String): Record {
-        val record = Record.fromJson(Json.parseToJsonElement(String(decryptBytes("v1|$id", Base64.getDecoder().decode(data)))))
-        require(record.id == id && record.f.values.all { STAMP.matches(it.stamp) }) { "Not the record it should be" }
+    // Throws also when what is in it is not a record, see checkRecord
+    fun decrypt(id: String, data: String, now: Long = System.currentTimeMillis()): Record {
+        val record = checkRecord(Json.parseToJsonElement(String(decryptBytes("v1|$id", Base64.getDecoder().decode(data)))), now)
+        require(record.id == id) { "Not the record it should be" }
         return record
     }
 }

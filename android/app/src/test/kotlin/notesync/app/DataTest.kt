@@ -16,11 +16,15 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import notesync.app.data.Backup
 import notesync.app.data.Block
 import notesync.app.data.CHECKLIST
@@ -28,6 +32,7 @@ import notesync.app.data.COUNTER
 import notesync.app.data.Clock
 import notesync.app.data.Content
 import notesync.app.data.Entry
+import notesync.app.data.Field
 import notesync.app.data.ImageFiles
 import notesync.app.data.Imported
 import notesync.app.data.Inline
@@ -43,6 +48,7 @@ import notesync.app.data.SyncState
 import notesync.app.data.TEXT
 import notesync.app.data.Version
 import notesync.app.data.Versions
+import notesync.app.data.checkRecord
 import notesync.app.data.mergeRecords
 import notesync.app.data.needsPassword
 import notesync.app.data.newDeviceId
@@ -56,6 +62,7 @@ import notesync.app.data.setTask
 import notesync.app.data.tagsIn
 import notesync.app.data.with
 import notesync.app.ui.readQrCode
+import notesync.app.ui.savedAs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -119,6 +126,39 @@ class DataTest {
         }
         val json = vectors.getValue("recordJson").jsonPrimitive.content
         assertEquals(json, Record.fromJson(Json.parseToJsonElement(json)).toJson().toString())
+        // Records from outside: which are refused, and which fields are dropped. A stamp counts as too far ahead from 50
+        // years after `now`.
+        val records = vectors.getValue("records").jsonObject
+        val now = records.getValue("now").jsonPrimitive.long
+        for ((f, kept) in records.getValue("cases").jsonArray.map { it.jsonArray }) {
+            val record = JsonObject(mapOf("id" to JsonPrimitive("0123456789abcdefghij"), "kind" to JsonPrimitive("note"), "f" to f))
+            val names = try {
+                checkRecord(record, now).f.keys.sorted()
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: NoSuchElementException) {
+                null
+            }
+            assertEquals(f.toString(), (kept as? JsonArray)?.map { it.jsonPrimitive.content }, names)
+        }
+    }
+
+    @Test
+    fun `what comes from others is read with care`() {
+        val stamp = "0mk0000000000devicea1"
+        // "true" as a text deletes nothing, also not in a record that is stored already
+        assertFalse(Record("0123456789abcdefghij", "note", mapOf("gone" to Field(JsonPrimitive("true"), stamp))).isGone)
+        // An image is saved under an ending this app knows, whatever its record says
+        fun image(type: String) = Record("abcdefghij0123456789", "image", mapOf("type" to Field(JsonPrimitive(type), stamp)))
+        assertEquals("notesync-abcdef.png" to "image/png", savedAs(image("image/png")))
+        assertEquals("notesync-abcdef.bin" to "application/octet-stream", savedAs(image("application/vnd.android.package-archive")))
+        // A backup is checked like what the server sends
+        fun backup(f: String) = """{"format":"notesync","version":1,"encrypted":false}""" + "\n" +
+            Base64.getEncoder().encodeToString("""[{"id":"0123456789abcdefghij","kind":"note","f":$f}]""".toByteArray()) + "\n"
+        assertEquals(Imported.NotABackup, readBackup(notes, backup("""{"title":["a","zzzzzzzzzzzzzzzzzzzzz"]}""")))
+        assertTrue(notes.clock.now() < "2")
+        assertEquals(Imported.Count(1), readBackup(notes, backup("""{"title":["a","$stamp"],"body":[5,"$stamp"],"gone":["true","$stamp"]}""")))
+        assertEquals(setOf("title"), notes.allRecords().single().f.keys)
     }
 
     @Test

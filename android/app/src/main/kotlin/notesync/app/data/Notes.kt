@@ -251,10 +251,18 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         return note.text("title").isEmpty() && note.text("body").isEmpty() && rows(id).isEmpty() && imagesOf(id).isEmpty()
     }
 
-    // A note that was left empty is not worth keeping
-    fun deleteIfEmpty(id: String) {
-        if (get(id) != null && !isShared(id) && isEmpty(id)) {
+    // A note that was left empty is not worth keeping. One that was never sent goes for good. One that the server has may
+    // have been written into on another device by now, so it goes to the bin, where that would still be found.
+    fun deleteIfEmpty(id: String, now: Long = System.currentTimeMillis()) {
+        val entry = entries[id] ?: return
+        val note = get(id) ?: return
+        if (entry.space != null || note.kind != "note" || !isEmpty(id)) {
+            return
+        }
+        if (entry.seq == 0L) {
             delete(listOf(id))
+        } else if (note.number("trashed") == 0L) {
+            update(id, "trashed" to now)
         }
     }
 
@@ -478,9 +486,16 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         syncState = if (space == null) new.copy(shares = syncState.shares) else syncState.copy(shares = syncState.shares + (space to new))
     }
 
-    fun unsent(space: String?): List<Entry> = unsent().filter { it.space == space }
+    // The `share` records first, so the server gives them lower numbers than the old records of the notes they are about,
+    // which are `gone` now. A device that learns of those then knows the share too, see unsentIn.
+    fun unsent(space: String?): List<Entry> = unsent().filter { it.space == space }.sortedByDescending { it.record.kind == "share" }
 
-    fun unsent(): List<Entry> = entries.values.filter { it.dirty }
+    // Without new notes that have nothing in them yet. They are not sent: one that is closed like that is deleted, and the
+    // other devices never need to hear of it.
+    fun unsent(): List<Entry> = entries.values.filter { it.dirty && !isBlank(it) }
+
+    private fun isBlank(entry: Entry) =
+        entry.seq == 0L && entry.space == null && entry.record.kind == "note" && !entry.record.isGone && isEmpty(entry.record.id)
 
     // For another server, or one with a new, empty database: everything here counts as unsent. The base of the texts
     // stays: it still tells which ones were not changed here.
@@ -531,10 +546,22 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     }
 
     // received: records of the server with their numbers. accepted: what was sent and stored there.
-    fun applySync(received: List<Pair<Record, Long>>, accepted: List<Pair<Record, Long>>, cursor: Long, space: String? = null) {
+    // unreadable: ids and numbers of what the server has but nobody can read.
+    fun applySync(
+        received: List<Pair<Record, Long>>, accepted: List<Pair<Record, Long>>, cursor: Long, space: String? = null,
+        unreadable: List<Pair<String, Long>> = emptyList(),
+    ) {
         val changed = mutableMapOf<String, Entry>()
         if (space == null) {
             waitingUnsent = waitingUnsent + unsentIn(received)
+        }
+        // A version that can't be read can't be merged either. The record here counts as built on it from now on, so a
+        // change to it replaces that version on the server, instead of being rejected in every round without end.
+        for ((id, seq) in unreadable) {
+            val entry = entries[id]
+            if (entry != null && entry.space == space && entry.seq < seq) {
+                changed[id] = entry.copy(seq = seq)
+            }
         }
         for ((remote, seq) in received) {
             val known = changed[remote.id] ?: entries[remote.id]

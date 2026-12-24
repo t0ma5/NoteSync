@@ -26,7 +26,6 @@ private const val ID_BYTES = 20
 private const val TOMATO_PREFIX = "ENC3:"
 private const val ITERATIONS = 310_000
 private val TYPES = mapOf("TYPE_TEXT" to TEXT, "TYPE_CHECKLIST" to CHECKLIST, "TYPE_COUNTER" to COUNTER)
-internal val STAMP = Regex("[0-9a-z]{21}")
 
 fun needsPassword(text: String) = text.startsWith(TOMATO_PREFIX)
 
@@ -70,17 +69,18 @@ sealed interface Imported {
 private fun countOf(count: Int?) = count?.let { Imported.Count(it) } ?: Imported.NotABackup
 
 // Reads on another thread and changes the notes on the one it is called on. Throws an IOException when reading fails.
-suspend fun importBackup(notes: Notes, reader: BufferedReader, keys: Keys?): Imported {
+// now: for the check of the stamps, see checkRecord
+suspend fun importBackup(notes: Notes, reader: BufferedReader, keys: Keys?, now: Long = System.currentTimeMillis()): Imported {
     val first = withContext(Dispatchers.IO) { reader.readLine() }.orEmpty()
     val header = (parse(first) as? JsonObject)?.takeIf { it.text("format") == FORMAT }
     if (header != null) {
-        return importOwn(notes, reader, header.primitive("encrypted")?.booleanOrNull == true, keys)
+        return importOwn(notes, reader, header.primitive("encrypted")?.booleanOrNull == true, keys, now)
     }
     val text = withContext(Dispatchers.IO) { first + "\n" + reader.readText() }
     return if (needsPassword(text)) Imported.NeedsPassword(text) else countOf(importTomatoBackup(notes, text))
 }
 
-private suspend fun importOwn(notes: Notes, reader: BufferedReader, isEncrypted: Boolean, keys: Keys?): Imported {
+private suspend fun importOwn(notes: Notes, reader: BufferedReader, isEncrypted: Boolean, keys: Keys?, now: Long): Imported {
     if (isEncrypted && keys == null) {
         return Imported.Locked
     }
@@ -99,7 +99,7 @@ private suspend fun importOwn(notes: Notes, reader: BufferedReader, isEncrypted:
         line++
         reader.readLine()?.let(::open)?.let { parse(it.decodeToString()) }
     } ?: return if (isEncrypted) Imported.Locked else Imported.NotABackup
-    val count = importRecords(notes, json) ?: return Imported.NotABackup
+    val count = importRecords(notes, json, now) ?: return Imported.NotABackup
     val wanted = notes.allImages().map { it.id }.toMutableSet()
     withContext(Dispatchers.IO) {
         wanted.removeAll { notes.images.has(it) }
@@ -118,8 +118,8 @@ private suspend fun importOwn(notes: Notes, reader: BufferedReader, isEncrypted:
     return Imported.Count(count)
 }
 
-private fun importRecords(notes: Notes, json: JsonElement): Int? {
-    val records = readRecords(json) ?: return null
+private fun importRecords(notes: Notes, json: JsonElement, now: Long): Int? {
+    val records = readRecords(json, now) ?: return null
     val spaces = (json as JsonArray).map { it.jsonObject }.mapNotNull { record -> record.text("space")?.let { record.text("id")!! to it } }.toMap()
     if (!spaces.values.all(::isId)) {
         return null
@@ -165,9 +165,9 @@ fun importTomatoBackup(notes: Notes, text: String): Int? {
     return importTomatoNotes(notes, list)
 }
 
-private fun readRecords(json: JsonElement?): List<Record>? = try {
-    (json as? JsonArray)?.map(Record::fromJson)
-        ?.takeIf { records -> records.all { record -> isId(record.id) && record.f.values.all { STAMP.matches(it.stamp) } } }
+// A file can come from anywhere, so the same checks as for what the server sends
+private fun readRecords(json: JsonElement?, now: Long): List<Record>? = try {
+    (json as? JsonArray)?.map { checkRecord(it, now) }?.takeIf { records -> records.all { isId(it.id) } }
 } catch (_: IllegalArgumentException) {
     null
 } catch (_: NoSuchElementException) {

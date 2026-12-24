@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { decryptRecord, deriveKeys, encryptRecord, makeCode, newVaultKey, PAIRING, readCode, SHARING, toHex } from '../extension/shared/crypto.js'
-import { Clock, mergeText, newId, orderBetween, rowsIn, tagsIn } from '../extension/shared/records.js'
+import { checkRecord, Clock, mergeText, newId, orderBetween, rowsIn, tagsIn } from '../extension/shared/records.js'
 import { makeServer } from './helpers.js'
 
 test('a record opens only with its key and its id, and not when changed', async () => {
@@ -52,8 +52,21 @@ test('fixed values', async () => {
   if (!existsSync(file)) {
     writeFileSync(file, JSON.stringify(actual, null, 2) + '\n')
   }
-  const { tags, rows, ...expected } = JSON.parse(readFileSync(file, 'utf8'))
+  const { tags, rows, records, ...expected } = JSON.parse(readFileSync(file, 'utf8'))
   assert.deepEqual(actual, expected)
+})
+
+// now is in the file: a stamp counts as too far ahead from 50 years after it
+test('records from outside: which are refused, and which fields are dropped', () => {
+  const { records } = JSON.parse(readFileSync(new URL('./shared/vectors.json', import.meta.url), 'utf8'))
+  for (const [f, kept] of records.cases) {
+    const check = () => checkRecord({ id: '0123456789abcdefghij', kind: 'note', f }, records.now)
+    if (kept) {
+      assert.deepEqual(Object.keys(check().f).sort(), kept)
+    } else {
+      assert.throws(check, JSON.stringify(f))
+    }
+  }
 })
 
 test('tags written in a text', () => {

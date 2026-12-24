@@ -236,7 +236,7 @@ fun NotesScreens(
                     openId = newId
                     shareId = newId
                 }
-                ShareBox(notes, sync, id, messages, setUp, shared) { shareId = null }
+                ShareBox(notes, sync, id, scope, messages, setUp, shared) { shareId = null }
             }
             if (incoming != null) {
                 val added = stringResource(R.string.text_added)
