@@ -11,7 +11,6 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.os.Looper
 import android.view.View
-import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ListView
 import android.widget.TextView
@@ -83,17 +82,8 @@ class WidgetTest {
         return id
     }
 
-    private fun View.texts(): List<String> = when (this) {
-        is TextView -> if (visibility == View.VISIBLE) listOf(text.toString()).filter { it.isNotEmpty() } else emptyList()
-        is ViewGroup -> (0 until childCount).flatMap { getChildAt(it).texts() }
-        else -> emptyList()
-    }
-
-    // Android fills the list only inside the frame a launcher puts around a widget
-    private fun framed(widget: Int) = AppWidgetHostView(app).apply {
-        setAppWidget(widget, null)
-        updateAppWidget(buildWidget(app, notes, widget))
-    }
+    // As a launcher shows it. Robolectric's own updateAppWidget() leaves out lists, so this calls Android's code directly.
+    private fun framed(widget: Int) = AppWidgetHostView(app).apply { addView(buildWidget(app, notes, widget).apply(app, this)) }
 
     // Over something like a wallpaper
     private fun picture(widgets: List<Int>) {

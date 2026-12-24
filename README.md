@@ -20,12 +20,17 @@ Notes stay in the browser until sync is set up, so removing the extension delete
 
 ## Deploy the server
 
-1. `node tools/new-vault.mjs https://<address> <name>` makes a pairing code for one person and the server's secret, in
-   `.tools/`. Once for each person: everyone has notes of their own. To remove someone, delete them from
-   `.tools/people.json` and `secrets.json` and deploy again.
+1. `node tools/new-vault.mjs https://<address>` makes the pairing code of the admin, and the secret that tells the
+   server who that is. Both are in `.tools/`, which is not in git.
 2. In `worker/`: `npx wrangler deploy --domain <address without https://> --secrets-file ../.tools/secrets.json`.
    The address is not in `wrangler.jsonc`, because this repository is public.
 3. In the extension: menu → Sync, paste the code. Then Add phone, and scan it with the app.
+
+## Other people
+
+Menu → People, only there for the admin: add someone by name and give them their code. They have notes of their own, and
+can sync until they are removed. The apps can't make anyone an admin; the server only takes the code it was deployed with.
+The admin made the codes, so the admin could read those notes.
 
 To share one note, choose Share in its menu and give the other person that code. A pairing code is for your own
 devices only.
@@ -42,4 +47,8 @@ On Windows ARM the runtime has no version of its own. In `.tools/workerd`, run
 
 On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's code through the same Worker.
 
-Still to do: deploy of the server, Android widget.
+## Android widget
+
+Long press on the home screen → Widgets → Note. It shows a note or a list, and rows can be ticked there. A tap on the
+title opens the note. Long press → Reconfigure changes the note or the background (clear, glass, dark). It syncs every
+30 minutes, and after every tick.

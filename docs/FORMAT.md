@@ -95,8 +95,18 @@ sends the others. A request has at most 200 records and 8 MB.
 
 Shared vaults go into the same request, as `"shares": [{"vault": "...", "token": "...", "epoch": ..., "since": ..., "push": [...]}]`,
 at most 40; the limits count for the whole request. The answer has `shares` in the same order, each like an answer of its
-own, or `{"refused": true}`. The server only knows the people it was deployed for. Any of them can start a shared vault by
+own, or `{"refused": true}`. Any known person can start a shared vault by
 using it; its first token stays the right one.
+
+The server knows the admin from its secret `ADMINS`, `{"<vault>": "<SHA-256 of the token, hex>"}`. The admin's answers have
+`"admin": true`, and only the admin may send this to the same address, which is answered with `{"people": true}`:
+
+```json
+{"people": {"add": [{"vault": "...", "tokenHash": "..."}], "remove": ["<vault>"]}}
+```
+
+Whoever is added can sync at once, whoever is removed is refused within a minute. Their records stay on the server. The
+admin's devices keep a record of kind `person` for each: `name`, `key` (base64url) and `created`. Backups leave those out.
 
 `epoch` identifies the server's database. If it differs from the one the device knows, nothing was stored: the database is a new
 one, and the device sends everything again.
