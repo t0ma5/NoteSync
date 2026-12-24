@@ -10,12 +10,10 @@ on:
       - "worker/src/**"
       - "tools/cross-check.mjs"
       - ".github/workflows/android.yml"
-      - ".github/RELEASE_NOTES.md"
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: android-${{ github.ref }}
@@ -101,26 +99,3 @@ jobs:
           name: NoteSync_0.1.${{ github.run_number }}
           path: android/dist/*.apk
           if-no-files-found: error
-
-  # Only for a commit whose message starts with "Release ". Its text is .github/RELEASE_NOTES.md: what is new, and nothing older.
-  release:
-    needs: [check, build]
-    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release ')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-      actions: read
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: 0.1.${{ github.run_number }}
-        run: |
-          gh run download "$GITHUB_RUN_ID" -n "NoteSync_$VERSION" -D apk
-          { echo "## New in $VERSION"; echo; cat .github/RELEASE_NOTES.md; } > notes.md
-          gh release create "v$VERSION" "apk/NoteSync_$VERSION.apk" --target "$GITHUB_SHA" --title "NoteSync $VERSION" --notes-file notes.md
