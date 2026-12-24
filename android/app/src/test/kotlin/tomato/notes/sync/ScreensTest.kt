@@ -1,13 +1,12 @@
 package tomato.notes.sync
 
 import android.graphics.Bitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
+import android.graphics.Canvas
+import android.view.inspector.WindowInspector
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -49,10 +48,14 @@ class ScreensTest {
     fun waitForNotes() = rule.waitUntil(10_000) { app.notes != null }
 
     private fun picture(name: String) {
-        rule.waitForIdle()
         val file = File(System.getProperty("screenshots")!!, "$name.png").apply { parentFile!!.mkdirs() }
-        val image = rule.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap()
-        file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        rule.runOnIdle {
+            // The window in front, for example a menu
+            val view = WindowInspector.getGlobalWindowViews().last()
+            val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(image))
+            file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
     }
 
     private fun fill() = rule.runOnIdle {
@@ -187,7 +190,6 @@ class ScreensTest {
             up()
         }
         rule.waitForIdle()
-        assertEquals("Work", titles()[3])
-        assertEquals("Shopping", titles()[0])
+        assertEquals(listOf("Shopping", "Trip to Tampere", "Second", "Work", "Cups", "Broken"), titles())
     }
 }

@@ -65,7 +65,6 @@ android {
 }
 
 tasks.withType<Test>().configureEach {
-    systemProperty("robolectric.pixelCopyRenderMode", "hardware")
     systemProperty("screenshots", layout.buildDirectory.dir("screenshots").get().asFile.path)
     maxHeapSize = "2g"
     testLogging {

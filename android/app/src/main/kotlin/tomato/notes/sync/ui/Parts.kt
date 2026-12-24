@@ -218,15 +218,14 @@ fun Question(title: String, text: String, action: String, onCancel: () -> Unit, 
     }
 }
 
-// Swiped to either side far enough, it goes away
+// Swiped to either side far enough, it goes away. Always the same modifiers, also when off: taking some away would
+// break off a drag that is going on.
 @Composable
 fun Modifier.swipeAway(enabled: Boolean, onAway: () -> Unit): Modifier {
     val scope = rememberCoroutineScope()
     val offset = remember { Animatable(0f) }
     val away by rememberUpdatedState(onAway)
-    if (!enabled) {
-        return this
-    }
+    val canSwipe by rememberUpdatedState(enabled)
     return pointerInput(Unit) {
         val back: () -> Unit = { scope.launch { offset.animateTo(0f) } }
         detectHorizontalDragGestures(
@@ -243,8 +242,10 @@ fun Modifier.swipeAway(enabled: Boolean, onAway: () -> Unit): Modifier {
                 }
             },
         ) { change, amount ->
-            change.consume()
-            scope.launch { offset.snapTo(offset.value + amount) }
+            if (canSwipe) {
+                change.consume()
+                scope.launch { offset.snapTo(offset.value + amount) }
+            }
         }
     }.graphicsLayer {
         translationX = offset.value
