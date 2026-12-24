@@ -651,11 +651,12 @@ class SyncTest {
         syncAll()
         phone.notes.update(id, "body" to "written on the phone")
         phone.sync.sync()
-        pc.notes.deleteIfEmpty(id, 5)
-        pc.notes.deleteIfEmpty(id, 6)
+        val now = System.currentTimeMillis()
+        pc.notes.deleteIfEmpty(id, now)
+        pc.notes.deleteIfEmpty(id, now + 1)
         syncAll()
         for (device in listOf(pc, phone)) {
-            assertEquals("written on the phone" to 5L, device.notes.get(id)!!.run { text("body") to number("trashed") })
+            assertEquals("written on the phone" to now, device.notes.get(id)!!.run { text("body") to number("trashed") })
         }
         // Not a shared one
         val shared = pc.notes.shareNote(pc.addText("a"))

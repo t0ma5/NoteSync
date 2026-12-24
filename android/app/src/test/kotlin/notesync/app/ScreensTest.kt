@@ -252,8 +252,11 @@ class ScreensTest {
 
         // With a server that answers
         val sync = Sync(notes, app, MainScope(), FakeServer())
-        rule.runOnIdle { MainScope().launch { sync.connect(makeCode("http://localhost:9")) } }
-        rule.waitUntil(10_000) { sync.status.time != null }
+        var result: Result<Boolean>? = null
+        rule.runOnIdle { MainScope().launch { result = runCatching { sync.connect(makeCode("http://localhost:9")) } } }
+        rule.waitUntil(10_000) { result != null }
+        assertEquals(true, result!!.getOrThrow())
+        assertEquals(null, sync.status.problem)
         rule.runOnUiThread {
             rule.activity.setContent { NotesTheme(false) { NotesScreens(notes, sync, null, {}, false) {} } }
         }
