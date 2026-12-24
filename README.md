@@ -21,9 +21,9 @@ Notes stay in the browser until sync is set up, so removing the extension delete
 ## Deploy the server
 
 1. `node tools/new-vault.mjs https://<address>` makes the pairing code and the server's secrets, in `.tools/`.
-2. Put the address into `worker/wrangler.jsonc` as `"routes": [{ "pattern": "<address>", "custom_domain": true }]`.
-3. In `worker/`: `npx wrangler deploy --secrets-file ../.tools/secrets.json`
-4. In the extension: menu → Sync, paste the code. Then Add phone, and scan it with the app.
+2. In `worker/`: `npx wrangler deploy --domain <address without https://> --secrets-file ../.tools/secrets.json`.
+   The address is not in `wrangler.jsonc`, because this repository is public.
+3. In the extension: menu → Sync, paste the code. Then Add phone, and scan it with the app.
 
 Keep the pairing code somewhere safe: whoever has it can read the notes, and without it a new device can't join.
 

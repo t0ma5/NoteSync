@@ -3,6 +3,7 @@ package tomato.notes.sync
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.inspector.WindowInspector
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -14,10 +15,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.text.AnnotatedString
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -162,12 +164,15 @@ class ScreensTest {
         fill()
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Sync").performClick()
-        rule.onNodeWithContentDescription("Pairing code").performTextInput("TN1.wrong")
+        // Without giving the field the focus: in a dialog the imitated Android then never comes to rest
+        fun type(text: String) = rule.onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(text)) }
+        rule.onNodeWithContentDescription("Pairing code").assertIsDisplayed()
+        type("TN1.wrong")
         rule.onNodeWithText("CONNECT").performClick()
         rule.onNodeWithText("This code is not complete").assertIsDisplayed()
         picture("sync-connect")
         // Nothing listens there, so this phone is offline
-        rule.onNode(hasSetTextAction() and hasText("TN1.wrong")).performTextReplacement(makeCode("http://localhost:9"))
+        type(makeCode("http://localhost:9"))
         rule.onNodeWithText("CONNECT").performClick()
         rule.waitUntil(10_000) { app.sync!!.status.problem == Problem.OFFLINE }
         rule.onNodeWithText("OFFLINE").assertIsDisplayed()

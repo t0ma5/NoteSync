@@ -10,5 +10,5 @@
     "bindings": [{ "name": "VAULT", "class_name": "Vault" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }]
-  // Secrets: VAULT_ID and TOKEN_HASH. The address is added at the first deploy.
+  // Secrets: VAULT_ID and TOKEN_HASH. The address is given at every deploy, see README.md.
 }
