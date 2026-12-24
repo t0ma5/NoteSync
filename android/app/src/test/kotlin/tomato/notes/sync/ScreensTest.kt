@@ -169,7 +169,8 @@ class ScreensTest {
         picture("dragging")
         rule.onNodeWithText("Send invoice").performTouchInput { up() }
         rule.waitForIdle()
-        assertEquals("Send", rows()[2])
+        // 160 dp down: past a row of two lines (73) and two of one line (49 each)
+        assertEquals(listOf("Book", "Call", "Ääkk", "Send"), rows())
         rule.onNodeWithText("Call Mika").performTouchInput { swipeLeft() }
         rule.waitUntil { rows().size == 3 }
         rule.onNodeWithText("Undo").performClick()
