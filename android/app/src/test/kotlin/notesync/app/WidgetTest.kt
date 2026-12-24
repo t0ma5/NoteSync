@@ -116,7 +116,7 @@ class WidgetTest {
     fun `the picture of the README`() {
         importBackup(notes, DEMO)
         val list = notes.list().single { it.text("title") == "Shopping" }.id
-        picture(listOf(place(list, Look.GLASS)), "readme-widget", height = 560, wallpaper = false)
+        picture(listOf(place(list, Look.GLASS)), "readme-widget", height = 590, wallpaper = false)
     }
 
     @Test
