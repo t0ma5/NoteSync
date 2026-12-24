@@ -23,4 +23,4 @@ Notes stay in the browser until sync is set up, so removing the extension delete
 On Windows ARM the runtime has no version of its own. Get the x64 one with `npm pack @cloudflare/workerd-windows-64@<version of
 node_modules/workerd>`, unpack it and set `MINIFLARE_WORKERD_PATH` to its `workerd.exe`.
 
-Still to do: pairing and sync between them, Android widget, deploy to notes.boxtaiwan.com.
+Still to do: pairing and sync between them, Android widget, deploy of the server.
