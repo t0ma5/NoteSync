@@ -279,6 +279,7 @@ class ScreensTest {
         picture("image")
         val note = notes.records("image").single().text("note")
         rule.onNode(picture).performClick()
+        rule.waitUntil(10_000) { rule.onAllNodes(hasContentDescription("Image")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Image").assertIsDisplayed()
         picture("image-open")
         rule.onNodeWithText("CLOSE").performClick()
