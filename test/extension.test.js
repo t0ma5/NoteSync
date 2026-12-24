@@ -72,6 +72,18 @@ test('two tabs with different copies lose nothing', async () => {
   assert.equal(mergeEntries(entry, { ...entry, seq: 9 }).dirty, false)
 })
 
+test('deleting takes the rows along, and nothing deleted can be changed again', async () => {
+  const device = makeDevice(await makeServer())
+  const [note, other] = [await device.create('note', { title: 'a' }), await device.create('note', { title: 'b' })]
+  const row = await device.create('item', { note: note.id, text: 'x' })
+  const kept = await device.create('item', { note: other.id, text: 'y' })
+  await device.delete(note.id)
+  assert.deepEqual([device.records('note').map(({ id }) => id), device.records('item').map(({ id }) => id)], [[other.id], [kept.id]])
+  await device.updateAll([row.id, note.id, 'missing', kept.id], { text: 'z' })
+  assert.deepEqual([row, note].map(({ id }) => Object.keys(device.state.entries[id].record.f)), [['gone'], ['gone']])
+  assert.equal(getField(device.get(kept.id), 'text'), 'z')
+})
+
 test('Markdown', () => {
   const one = text => parseMarkdown(text)[0]
   assert.deepEqual(one('## Title ##'), ['h2', {}, 'Title'])

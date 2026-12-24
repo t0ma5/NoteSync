@@ -85,19 +85,28 @@ export function openMenu(button, items) {
 export function ask({ title, text, action, input }) {
   const dialog = document.getElementById('question')
   return new Promise(resolve => {
-    let result = null
+    // Answers at once: the close event can come late, even after the next question was opened
+    const finish = result => {
+      dialog.removeEventListener('close', closed)
+      dialog.close()
+      resolve(result)
+    }
+    const closed = () => dialog.open || finish(null)
     const field = input && h('input', { type: input, 'aria-label': title, autocomplete: 'off' })
     dialog.replaceChildren(h('form', {
       method: 'dialog',
-      onsubmit: () => { result = field ? field.value : true }
+      onsubmit: event => {
+        event.preventDefault()
+        finish(field ? field.value : true)
+      }
     },
     h('h2', {}, title),
     h('p', {}, text),
     field,
     h('div', { className: 'actions' },
-      h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
+      h('button', { type: 'button', onclick: () => finish(null) }, 'Cancel'),
       h('button', { className: 'filled' }, action))))
-    dialog.addEventListener('close', () => resolve(result), { once: true })
+    dialog.addEventListener('close', closed)
     dialog.showModal()
   })
 }

@@ -62,27 +62,34 @@ export class Engine {
     return changed.length
   }
 
-  async update(id, values) {
-    const entry = this.state.entries[id]
-    if (!entry || isGone(entry.record)) {
-      return
+  update(id, values) {
+    return this.updateAll([id], values)
+  }
+
+  // The same change to several records, saved in one go
+  async updateAll(ids, values) {
+    const changed = []
+    for (const id of ids) {
+      const entry = this.state.entries[id]
+      if (!entry || isGone(entry.record)) {
+        continue
+      }
+      const record = withFields(entry.record, values, this.clock)
+      if (record !== entry.record) {
+        entry.record = record
+        entry.dirty = true
+        changed.push(id)
+      }
     }
-    const record = withFields(entry.record, values, this.clock)
-    if (record !== entry.record) {
-      entry.record = record
-      entry.dirty = true
-      await this.save([id])
+    if (changed.length > 0) {
+      await this.save(changed)
     }
   }
 
   // For good, with the rows of the note. The recycle bin is the `trashed` field instead.
   async delete(id) {
-    for (const item of this.records('item')) {
-      if (getField(item, 'note') === id) {
-        await this.update(item.id, { gone: true })
-      }
-    }
-    await this.update(id, { gone: true })
+    const items = this.records('item').filter(item => getField(item, 'note') === id)
+    await this.updateAll([...items.map(item => item.id), id], { gone: true })
   }
 
   // Calls during a running sync wait for that one

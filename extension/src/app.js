@@ -333,6 +333,7 @@ function renderChips() {
 let open = null
 
 function openEditor(id, isNew = false) {
+  finishEditor()
   const note = engine.get(id)
   const type = typeOf(note)
   open = { id, type, rows: new Map(), markdown: type === 'text' && !isNew && Boolean(getField(note, 'body')) }
@@ -393,7 +394,7 @@ function openEditor(id, isNew = false) {
   editor.replaceChildren(
     h('div', { className: 'bar' }, open.title, type === 'text' && open.view, open.pin,
       iconButton('menu', 'More', event => openMenu(event.currentTarget, noteMenu(id))),
-      iconButton('close', 'Close', () => editor.close())),
+      iconButton('close', 'Close', () => closeEditor())),
     content, open.tags)
   renderEditor()
   editor.showModal()
@@ -428,7 +429,7 @@ function setValue(element, key, value) {
 function renderEditor() {
   const note = engine.get(open.id)
   if (!note || getField(note, 'gone') || isTrashed(note)) {
-    editor.close()
+    closeEditor()
     return
   }
   const readOnly = Boolean(getField(note, 'readOnly'))
@@ -543,47 +544,55 @@ function noteMenu(id) {
     ['Read only', () => change(id, { readOnly: !readOnly }), readOnly],
     done.length > 0 && !readOnly && null,
     done.length > 0 && !readOnly && ['Uncheck all', async () => {
-      for (const row of done) {
-        await engine.update(row.id, { done: false })
-      }
+      await engine.updateAll(done.map(row => row.id), { done: false })
       refresh()
     }],
     done.length > 0 && !readOnly && ['Delete done rows', async () => {
       if (await ask({ title: 'Delete done rows?', text: `${done.length} ${done.length === 1 ? 'row' : 'rows'} will be gone for good.`, action: 'Delete' })) {
-        for (const row of done) {
-          await engine.update(row.id, { gone: true })
-        }
+        await engine.updateAll(done.map(row => row.id), { gone: true })
         refresh()
       }
     }],
     null,
     ['Delete', async () => {
-      editor.close()
+      closeEditor()
       await moveToBin(id)
     }]
   ]
 }
 
-editor.addEventListener('close', async () => {
+// The close event can come late, when the next note is already open, so that one must not be taken for the closed one
+editor.addEventListener('close', () => editor.open || finishEditor())
+
+function closeEditor() {
+  editor.close()
+  finishEditor()
+}
+
+async function finishEditor() {
+  if (!open) {
+    return
+  }
   const { id, add } = open
+  open = null
   await saveAllNow()
   // A row that was typed but not confirmed with Enter
   if (add?.value.trim()) {
     await addRows(id, add.value)
   }
-  open = null
   const note = engine.get(id)
   // A new note that stayed empty is not worth keeping
   if (note && !getField(note, 'gone') && !titleOf(note) && !getField(note, 'body') && rowsOf(id).length === 0) {
     await engine.delete(id)
   }
   refresh()
-})
+}
+
 editor.addEventListener('pointerdown', event => {
   if (event.target === editor) {
     const box = editor.getBoundingClientRect()
     if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) {
-      editor.close()
+      closeEditor()
     }
   }
 })
