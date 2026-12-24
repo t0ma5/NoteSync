@@ -28,6 +28,7 @@ export function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   svg.setAttribute('viewBox', '0 0 24 24')
   svg.setAttribute('aria-hidden', 'true')
+  svg.classList.toggle('dots', name === 'menu' || name === 'handle')
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
   path.setAttribute('d', ICONS[name])
   svg.append(path)
@@ -104,8 +105,8 @@ export function ask({ title, text, action, input }) {
     h('p', {}, text),
     field,
     h('div', { className: 'actions' },
-      h('button', { type: 'button', onclick: () => finish(null) }, 'Cancel'),
-      h('button', { className: 'filled' }, action))))
+      h('button', { type: 'button', className: 'text-button', onclick: () => finish(null) }, 'Cancel'),
+      h('button', { className: 'text-button primary' }, action))))
     dialog.addEventListener('close', closed)
     dialog.showModal()
   })
@@ -138,7 +139,7 @@ export function showMessage(text, undo) {
 }
 
 // Drag and drop inside one container. Items carry data-id and data-group; they only move within their group.
-export function makeSortable(container, { horizontal = false, handle, onMove }) {
+export function makeSortable(container, { handle, onMove }) {
   let dragged = null
   const clear = () => container.querySelectorAll('.drop-before, .drop-after').forEach(item => item.classList.remove('drop-before', 'drop-after'))
   const place = event => {
@@ -147,7 +148,7 @@ export function makeSortable(container, { horizontal = false, handle, onMove }) 
       return null
     }
     const box = target.getBoundingClientRect()
-    return { target, after: horizontal ? event.clientX > box.left + box.width / 2 : event.clientY > box.top + box.height / 2 }
+    return { target, after: event.clientY > box.top + box.height / 2 }
   }
 
   container.addEventListener('pointerdown', event => {

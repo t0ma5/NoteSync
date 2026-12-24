@@ -4,17 +4,18 @@ import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from '.
 import { renderMarkdown } from './markdown.js'
 import { openNotes } from './storage.js'
 
-const TILE_ROWS = 8
+const PINNED_ROWS = 12
 const BIN_DAYS = 30
-const TYPE_NAMES = { text: 'Note', checklist: 'Checklist', counter: 'Counter' }
 
 const $ = id => document.getElementById(id)
-const grid = $('grid')
+const list = $('list')
 const editor = $('editor')
 const search = $('search')
+const isPopup = document.documentElement.classList.contains('popup')
 
 let engine
-let filter = 'all'
+// The tag that is chosen, or null for all notes
+let filter = null
 let showBin = false
 
 // Reading
@@ -41,7 +42,7 @@ function visibleNotes() {
     ? engine.records('note').filter(isTrashed).sort((a, b) => getField(b, 'trashed') - getField(a, 'trashed'))
     : sortedNotes()
   return notes.filter(note => {
-    if (!showBin && filter !== 'all' && !(filter === 'pinned' ? isPinned(note) : filter.startsWith('#') ? tagsOf(note).includes(filter.slice(1)) : typeOf(note) === filter)) {
+    if (!showBin && filter && !tagsOf(note).includes(filter)) {
       return false
     }
     return !words || [titleOf(note), getField(note, 'body') ?? '', ...tagsOf(note), ...rowsOf(note.id).map(row => getField(row, 'text') ?? '')]
@@ -49,31 +50,17 @@ function visibleNotes() {
   })
 }
 
-// Writing. Typing is saved shortly after the last key, and at once when a field or the page is left.
-
-const waiting = new Map()
-
-function saveLater(key, write) {
-  clearTimeout(waiting.get(key)?.timer)
-  waiting.set(key, { write, timer: setTimeout(() => saveNow(key), 400) })
-}
-
-async function saveNow(key) {
-  const change = waiting.get(key)
-  if (change) {
-    clearTimeout(change.timer)
-    waiting.delete(key)
-    await change.write()
-    refresh()
-  }
-}
-
-const saveAllNow = () => Promise.all([...waiting.keys()].map(saveNow))
+// Writing. Every key is saved at once: the toolbar window closes without warning when something else is clicked.
 
 async function change(id, values) {
   await engine.update(id, values)
   refresh()
 }
+
+// A row that is typed but not added yet, kept per note until it is
+const draftKey = id => `draft-${id}`
+const draftOf = id => localStorage.getItem(draftKey(id)) ?? ''
+const keepDraft = (id, text) => text ? localStorage.setItem(draftKey(id), text) : localStorage.removeItem(draftKey(id))
 
 // Puts a record between its new neighbors. Two devices can give the same key; then the whole list gets new ones.
 async function moveTo(list, id, targetId, after) {
@@ -94,9 +81,8 @@ async function moveTo(list, id, targetId, after) {
 }
 
 async function createNote(type) {
-  await saveAllNow()
   const orders = engine.records('note').map(note => getField(note, 'order') ?? '').filter(Boolean).sort()
-  const tags = filter.startsWith('#') ? [filter.slice(1)] : []
+  const tags = filter ? [filter] : []
   const note = await engine.create('note', {
     type, title: '', ...(type === 'text' ? { body: '' } : {}), tags, pinned: false, order: orderBetween('', orders[0] ?? null), created: Date.now(), trashed: 0
   })
@@ -127,7 +113,7 @@ async function deleteRow(row) {
 
 async function moveToBin(id) {
   await change(id, { trashed: Date.now() })
-  showMessage('Moved to the recycle bin', () => change(id, { trashed: 0 }))
+  showMessage('Moved to the bin', () => change(id, { trashed: 0 }))
 }
 
 async function deleteForGood(notes) {
@@ -148,7 +134,7 @@ function plainText(note) {
   return [titleOf(note), content].filter(Boolean).join('\n\n')
 }
 
-// Tiles
+// The list. Pinned notes show their content, the others only a line.
 
 function checkbox(row) {
   return h('input', {
@@ -169,35 +155,63 @@ function counterButtons(row) {
   ]
 }
 
-function tileRows(note) {
+const openRows = note => rowsOf(note.id).filter(row => typeOf(note) === 'counter' || !getField(row, 'done'))
+
+function noteInfo(note) {
   const rows = rowsOf(note.id)
-  if (typeOf(note) === 'counter') {
-    return rows.slice(0, TILE_ROWS).map(row => h('li', { className: 'row' }, h('span', { className: 'text' }, getField(row, 'text')), ...counterButtons(row)))
+  if (typeOf(note) !== 'checklist' || rows.length === 0) {
+    return ''
   }
-  return rows.filter(row => !getField(row, 'done')).slice(0, TILE_ROWS)
-    .map(row => h('li', { className: 'row' }, checkbox(row), h('span', { className: 'text' }, getField(row, 'text'))))
+  const count = openRows(note).length
+  return count === 0 ? 'Done' : `${count} open`
 }
 
-function tileInfo(note) {
-  const rows = rowsOf(note.id)
-  const open = typeOf(note) === 'counter' ? rows.length : rows.filter(row => !getField(row, 'done')).length
-  return [
-    open > TILE_ROWS && `${open - TILE_ROWS} more`,
-    rows.length > open && `${rows.length - open} done`,
-    ...tagsOf(note).map(tag => `#${tag}`)
-  ].filter(Boolean).join(' · ')
+// Without a title the first words of the note stand in
+function nameOf(note) {
+  const words = titleOf(note) || (getField(note, 'body') ?? '').trim().split('\n')[0].replace(/^[#>\-*\s]+/, '').slice(0, 80) ||
+    getField(rowsOf(note.id)[0] ?? { f: {} }, 'text')
+  return words || h('span', { className: 'untitled' }, 'Untitled')
 }
 
-function buildTile(note) {
-  const type = typeOf(note)
-  const info = tileInfo(note)
-  const editable = !showBin && !getField(note, 'readOnly')
-  const markdown = type === 'text' && getField(note, 'body')
-    ? h('div', { className: 'markdown' }, renderMarkdown(getField(note, 'body').slice(0, 2000)))
-    : null
+function pinnedContent(note) {
+  if (typeOf(note) === 'text') {
+    const body = getField(note, 'body')
+    return body && titleOf(note) ? h('div', { className: 'markdown' }, renderMarkdown(body.slice(0, 2000))) : null
+  }
+  const readOnly = Boolean(getField(note, 'readOnly'))
+  const rows = openRows(note).slice(0, PINNED_ROWS).map(row => h('li', { className: 'row' },
+    typeOf(note) === 'checklist' && checkbox(row),
+    h('span', { className: 'text' }, getField(row, 'text')),
+    ...(typeOf(note) === 'counter' ? counterButtons(row) : [])))
+  const content = h('ul', { className: 'rows' }, ...rows)
+  if (readOnly) {
+    content.querySelectorAll('input, button').forEach(control => { control.disabled = true })
+    return content
+  }
+  content.append(h('li', {}, h('input', {
+    className: 'add',
+    placeholder: 'Add',
+    'aria-label': `Add a row to ${titleOf(note) || 'this list'}`,
+    'data-key': `add-${note.id}`,
+    value: draftOf(note.id),
+    oninput: event => keepDraft(note.id, event.target.value),
+    onkeydown: async event => {
+      if (event.key === 'Enter' && event.target.value.trim()) {
+        const text = event.target.value
+        event.target.value = ''
+        keepDraft(note.id, '')
+        await addRows(note.id, text)
+      }
+    }
+  })))
+  return content
+}
+
+function buildEntry(note) {
+  const info = noteInfo(note)
   const open = () => showBin ? null : openEditor(note.id)
-  const tile = h('article', {
-    className: 'tile',
+  return h('article', {
+    className: 'note',
     'data-id': note.id,
     'data-group': String(isPinned(note)),
     onclick: event => {
@@ -207,122 +221,79 @@ function buildTile(note) {
     }
   },
   h('h2', {},
-    h('button', { type: 'button', onclick: open, disabled: showBin }, titleOf(note) || h('span', { className: 'untitled' }, 'Untitled')),
-    isPinned(note) && icon('pin')),
-  markdown,
-  type !== 'text' && h('ul', { className: 'rows' }, ...tileRows(note)),
-  type !== 'text' && editable && h('input', {
-    className: 'add',
-    placeholder: 'Add a row',
-    'aria-label': `Add a row to ${titleOf(note) || 'this list'}`,
-    'data-key': `add-${note.id}`,
-    onkeydown: async event => {
-      if (event.key === 'Enter' && event.target.value.trim()) {
-        const text = event.target.value
-        event.target.value = ''
-        await addRows(note.id, text)
-      }
-    }
-  }),
-  info && h('p', { className: 'note-info' }, info),
-  showBin && h('div', { className: 'bin-actions' },
-    h('button', { type: 'button', onclick: () => change(note.id, { trashed: 0 }) }, 'Restore'),
-    h('button', { type: 'button', onclick: () => deleteForGood([note]) }, 'Delete for good')))
-  if (!editable) {
-    tile.querySelectorAll('.rows input, .rows button').forEach(control => { control.disabled = true })
-  }
-  return tile
+    h('button', { type: 'button', onclick: open, disabled: showBin }, nameOf(note)),
+    info && h('span', { className: 'note-info' }, info)),
+  !showBin && isPinned(note) && pinnedContent(note),
+  showBin && h('div', { className: 'actions' },
+    h('button', { type: 'button', className: 'text-button', onclick: () => change(note.id, { trashed: 0 }) }, 'Restore'),
+    h('button', { type: 'button', className: 'text-button danger', onclick: () => deleteForGood([note]) }, 'Delete')))
 }
 
-const shownTiles = new Map()
-const TILE_GAP = 12
-const tileSizes = new ResizeObserver(entries => {
-  for (const { target } of entries) {
-    target.style.gridRowEnd = `span ${Math.ceil(target.offsetHeight) + TILE_GAP}`
-  }
-})
+const shownEntries = new Map()
 
-function renderGrid() {
+function renderList() {
   const notes = visibleNotes()
   const focused = document.activeElement?.dataset?.key
   const wanted = notes.map(note => {
     const looks = JSON.stringify([showBin, note.f, rowsOf(note.id).map(row => [row.id, row.f])])
-    const shown = shownTiles.get(note.id)
+    const shown = shownEntries.get(note.id)
     if (shown?.looks === looks) {
-      return shown.tile
+      return shown.entry
     }
-    const tile = buildTile(note)
-    // What is being typed into the tile stays there
-    const [before, after] = [shown?.tile, tile].map(element => element?.querySelector('.add'))
-    if (before && after) {
-      after.value = before.value
-    }
-    if (shown) {
-      tileSizes.unobserve(shown.tile)
-    }
-    tileSizes.observe(tile)
-    shownTiles.set(note.id, { looks, tile })
-    return tile
+    const entry = buildEntry(note)
+    shownEntries.set(note.id, { looks, entry })
+    return entry
   })
   const ids = new Set(notes.map(note => note.id))
-  for (const id of shownTiles.keys()) {
+  for (const id of shownEntries.keys()) {
     if (!ids.has(id)) {
-      tileSizes.unobserve(shownTiles.get(id).tile)
-      shownTiles.delete(id)
+      shownEntries.delete(id)
     }
   }
   if (wanted.length === 0) {
     wanted.push(emptyMessage())
   }
-  if (wanted.length !== grid.children.length || wanted.some((tile, i) => grid.children[i] !== tile)) {
-    grid.replaceChildren(...wanted)
+  if (wanted.length !== list.children.length || wanted.some((entry, i) => list.children[i] !== entry)) {
+    list.replaceChildren(...wanted)
     if (focused && document.activeElement === document.body) {
-      grid.querySelector(`[data-key="${focused}"]`)?.focus()
+      list.querySelector(`[data-key="${focused}"]`)?.focus()
     }
   }
-  grid.querySelectorAll('.tile .markdown').forEach(text => text.classList.toggle('cut', text.scrollHeight > text.clientHeight))
+  list.querySelectorAll('.note > .markdown').forEach(text => text.classList.toggle('cut', text.scrollHeight > text.clientHeight))
 }
 
 function emptyMessage() {
   if (showBin) {
-    return h('p', { className: 'empty' }, 'The recycle bin is empty')
+    return h('p', { className: 'empty' }, 'The bin is empty')
   }
-  if (search.value.trim() || filter !== 'all') {
+  if (search.value.trim() || filter) {
     return h('p', { className: 'empty' }, 'Nothing found')
   }
-  return h('div', { className: 'empty' }, 'No notes yet', h('br'),
-    h('button', { type: 'button', className: 'filled', onclick: () => createNote('checklist') }, 'New checklist'), ' ',
-    h('button', { type: 'button', onclick: chooseBackup }, 'Import from Tomato Notes'))
+  return h('div', { className: 'empty' }, 'No notes yet', h('div', { className: 'actions' },
+    h('button', { type: 'button', className: 'text-button primary', onclick: () => createNote('checklist') }, 'New checklist'),
+    h('button', { type: 'button', className: 'text-button', onclick: chooseBackup }, 'Import')))
 }
 
-function renderChips() {
-  const notes = sortedNotes()
-  const tags = [...new Set(notes.flatMap(tagsOf))].sort((a, b) => a.localeCompare(b))
-  const types = Object.keys(TYPE_NAMES).filter(type => notes.some(note => typeOf(note) === type))
-  const chips = [
-    ['all', 'All'],
-    ...(notes.some(isPinned) ? [['pinned', 'Pinned']] : []),
-    ...(types.length > 1 ? types.map(type => [type, TYPE_NAMES[type]]) : []),
-    ...tags.map(tag => [`#${tag}`, `#${tag}`])
-  ]
-  if (!chips.some(([value]) => value === filter)) {
-    filter = 'all'
+function renderTags() {
+  const tags = [...new Set(sortedNotes().flatMap(tagsOf))].sort((a, b) => a.localeCompare(b))
+  if (!tags.includes(filter)) {
+    filter = null
   }
-  const looks = JSON.stringify([chips, filter, showBin])
+  const looks = JSON.stringify([tags, filter, showBin])
   if ($('chips').dataset.looks === looks) {
     return
   }
   $('chips').dataset.looks = looks
   const hadFocus = $('chips').contains(document.activeElement)
-  $('chips').replaceChildren(...(showBin || chips.length === 1 ? [] : chips.map(([value, label]) => h('button', {
+  $('chips').replaceChildren(...(showBin || tags.length === 0 ? [] : [null, ...tags].map(tag => h('button', {
     type: 'button',
     className: 'chip',
-    'aria-pressed': String(value === filter),
+    'aria-pressed': String(tag === filter),
     onclick: () => {
-      filter = value
+      filter = tag
       refreshNow()
     }
-  }, label))))
+  }, tag ?? 'All'))))
   if (hadFocus) {
     $('chips').querySelector('[aria-pressed="true"]')?.focus()
   }
@@ -340,23 +311,22 @@ function openEditor(id, isNew = false) {
 
   const field = (tag, name, properties) => h(tag, {
     ...properties,
-    oninput: event => saveLater(`${id} ${name}`, () => engine.update(id, { [name]: event.target.value })),
-    onblur: () => saveNow(`${id} ${name}`)
+    oninput: event => change(id, { [name]: event.target.value })
   })
   open.title = field('input', 'title', { className: 'title', placeholder: 'Title', 'aria-label': 'Title' })
   open.pin = iconButton('pin', 'Pin', () => change(id, { pinned: !isPinned(engine.get(id)) }))
-  open.view = h('button', { type: 'button', onclick: toggleMarkdown })
+  open.view = h('button', { type: 'button', className: 'text-button', onclick: toggleMarkdown })
   open.notice = h('p', { className: 'notice' })
   open.tags = h('input', {
     className: 'tags',
-    placeholder: 'Tags, separated by commas',
+    placeholder: 'Tags, with commas',
     'aria-label': 'Tags',
     onchange: event => change(id, { tags: [...new Set(event.target.value.split(',').map(tag => tag.trim().replace(/^#/, '')).filter(Boolean))] })
   })
 
-  const content = h('div', { className: 'content' }, open.notice)
+  const content = h('div', { className: 'content' }, open.title, open.notice)
   if (type === 'text') {
-    open.body = field('textarea', 'body', { className: 'body', placeholder: 'Write something. Markdown works.', 'aria-label': 'Text' })
+    open.body = field('textarea', 'body', { className: 'body', placeholder: 'Write', 'aria-label': 'Text' })
     open.preview = h('div', { className: 'markdown' })
     content.append(open.body, open.preview)
   } else {
@@ -367,13 +337,16 @@ function openEditor(id, isNew = false) {
     open.add = h('textarea', {
       className: 'add',
       rows: 1,
-      placeholder: 'Add a row',
+      placeholder: 'Add',
       'aria-label': 'Add a row',
+      value: draftOf(id),
+      oninput: () => keepDraft(id, open.add.value),
       onkeydown: async event => {
         if (event.key === 'Enter') {
           event.preventDefault()
           const text = open.add.value
           open.add.value = ''
+          keepDraft(id, '')
           await addRows(id, text)
         }
       },
@@ -385,17 +358,19 @@ function openEditor(id, isNew = false) {
         }
       }
     })
-    for (const list of [open.list, open.doneList]) {
-      makeSortable(list, { handle: '.handle', onMove: (row, target, after) => moveTo(rowsOf(id), row, target, after) })
+    for (const rows of [open.list, open.doneList]) {
+      makeSortable(rows, { handle: '.handle', onMove: (row, target, after) => moveTo(rowsOf(id), row, target, after) })
     }
     content.append(open.list, open.add, open.done)
   }
 
+  content.append(open.tags)
   editor.replaceChildren(
-    h('div', { className: 'bar' }, open.title, type === 'text' && open.view, open.pin,
-      iconButton('menu', 'More', event => openMenu(event.currentTarget, noteMenu(id))),
-      iconButton('close', 'Close', () => closeEditor())),
-    content, open.tags)
+    h('div', { className: 'bar' },
+      iconButton('back', 'Back', () => closeEditor()), h('span', { className: 'space' }),
+      type === 'text' && open.view, open.pin,
+      iconButton('menu', 'More', event => openMenu(event.currentTarget, noteMenu(id)))),
+    content)
   renderEditor()
   editor.showModal()
   if (isNew) {
@@ -406,8 +381,7 @@ function openEditor(id, isNew = false) {
   }
 }
 
-async function toggleMarkdown() {
-  await saveAllNow()
+function toggleMarkdown() {
   open.markdown = !open.markdown
   renderEditor()
   if (!open.markdown) {
@@ -416,8 +390,8 @@ async function toggleMarkdown() {
 }
 
 // Only what differs is touched, so the cursor stays where it is
-function setValue(element, key, value) {
-  if (!waiting.has(key) && element.value !== value) {
+function setValue(element, value) {
+  if (element.value !== value) {
     const { selectionStart, selectionEnd } = element
     element.value = value
     if (document.activeElement === element) {
@@ -433,14 +407,13 @@ function renderEditor() {
     return
   }
   const readOnly = Boolean(getField(note, 'readOnly'))
-  setValue(open.title, `${open.id} title`, titleOf(note))
+  setValue(open.title, titleOf(note))
   if (document.activeElement !== open.tags) {
     open.tags.value = tagsOf(note).join(', ')
   }
   open.pin.setAttribute('aria-pressed', String(isPinned(note)))
   open.pin.title = isPinned(note) ? 'Unpin' : 'Pin'
   open.pin.setAttribute('aria-label', open.pin.title)
-  open.pin.style.color = isPinned(note) ? 'var(--red-text)' : ''
   open.title.readOnly = open.tags.readOnly = readOnly
   open.notice.textContent = [
     getField(note, 'conflictOf') && 'This note was changed on two devices at once. This is the earlier version.',
@@ -450,11 +423,11 @@ function renderEditor() {
 
   if (open.type === 'text') {
     const text = getField(note, 'body') ?? ''
-    setValue(open.body, `${open.id} body`, text)
+    setValue(open.body, text)
     open.body.readOnly = readOnly
     open.body.hidden = open.markdown
     open.preview.hidden = !open.markdown
-    open.view.textContent = open.markdown ? 'Edit' : 'Markdown view'
+    open.view.textContent = open.markdown ? 'Edit' : 'View'
     if (open.markdown) {
       open.preview.replaceChildren(renderMarkdown(text))
     }
@@ -482,7 +455,7 @@ function placeRows(list, rows, readOnly) {
     const shown = open.rows.get(row.id) ?? buildRow(row)
     open.rows.set(row.id, shown)
     shown.element.classList.toggle('done', Boolean(getField(row, 'done')))
-    setValue(shown.text, `${row.id} text`, getField(row, 'text') ?? '')
+    setValue(shown.text, getField(row, 'text') ?? '')
     shown.text.readOnly = readOnly
     if (shown.box) {
       shown.box.checked = Boolean(getField(row, 'done'))
@@ -507,8 +480,7 @@ function buildRow(row) {
   const text = h('textarea', {
     rows: 1,
     'aria-label': 'Row',
-    oninput: event => saveLater(`${id} text`, () => engine.update(id, { text: event.target.value })),
-    onblur: () => saveNow(`${id} text`),
+    oninput: event => change(id, { text: event.target.value }),
     onkeydown: event => {
       if (event.key === 'Enter') {
         event.preventDefault()
@@ -537,7 +509,6 @@ function noteMenu(id) {
   const readOnly = Boolean(getField(note, 'readOnly'))
   return [
     ['Copy text', async () => {
-      await saveAllNow()
       await navigator.clipboard.writeText(plainText(engine.get(id)))
       showMessage('Copied')
     }],
@@ -575,9 +546,9 @@ async function finishEditor() {
   }
   const { id, add } = open
   open = null
-  await saveAllNow()
   // A row that was typed but not confirmed with Enter
   if (add?.value.trim()) {
+    keepDraft(id, '')
     await addRows(id, add.value)
   }
   const note = engine.get(id)
@@ -588,18 +559,14 @@ async function finishEditor() {
   refresh()
 }
 
-editor.addEventListener('pointerdown', event => {
-  if (event.target === editor) {
-    const box = editor.getBoundingClientRect()
-    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) {
-      closeEditor()
-    }
-  }
-})
-
 // Backup
 
 function chooseBackup() {
+  // The toolbar window closes when a file dialog opens
+  if (isPopup) {
+    openTab('?import')
+    return
+  }
   $('file').value = ''
   $('file').click()
 }
@@ -630,30 +597,33 @@ function saveBackup() {
 
 // Page
 
+function openTab(query = '') {
+  window.open(`app.html${query}`)
+  window.close()
+}
+
 function leaveBin() {
   showBin = false
   search.value = ''
 }
 
 function mainMenu() {
-  const theme = localStorage.getItem('theme') ?? 'dark'
-  const setTheme = value => () => {
-    localStorage.setItem('theme', value)
-    document.documentElement.dataset.theme = value
-  }
+  const isLight = document.documentElement.dataset.theme === 'light'
   const trashed = engine.records('note').filter(isTrashed)
   return [
     showBin
       ? ['Back to notes', () => { leaveBin(); refreshNow() }]
-      : ['Recycle bin', () => { leaveBin(); showBin = true; refreshNow() }],
-    showBin && trashed.length > 0 && ['Empty recycle bin', () => deleteForGood(trashed)],
+      : ['Bin', () => { leaveBin(); showBin = true; refreshNow() }],
+    showBin && trashed.length > 0 && ['Empty bin', () => deleteForGood(trashed)],
     null,
     ['Import backup', chooseBackup],
     ['Save backup', saveBackup],
     null,
-    ['Dark theme', setTheme('dark'), theme === 'dark'],
-    ['Light theme', setTheme('light'), theme === 'light'],
-    ['System theme', setTheme('system'), theme === 'system']
+    ['Light theme', () => {
+      localStorage.setItem('theme', isLight ? 'dark' : 'light')
+      document.documentElement.dataset.theme = isLight ? 'dark' : 'light'
+    }, isLight],
+    isPopup && ['Open in a tab', () => openTab()]
   ]
 }
 
@@ -669,9 +639,9 @@ function refresh() {
 function refreshNow() {
   refreshing = false
   readRows()
-  $('heading').textContent = showBin ? 'Recycle bin' : 'Notes'
-  renderChips()
-  renderGrid()
+  $('heading').textContent = showBin ? 'Bin' : 'Notes'
+  renderTags()
+  renderList()
   if (open && editor.open) {
     renderEditor()
   }
@@ -689,6 +659,7 @@ async function clearOldBin() {
 engine = await openNotes(refresh)
 await clearOldBin()
 $('menu').append(icon('menu'))
+$('new').append(icon('plus'))
 $('menu').addEventListener('click', () => openMenu($('menu'), mainMenu()))
 $('new').addEventListener('click', () => openMenu($('new'), [
   ['Checklist', () => createNote('checklist')],
@@ -697,8 +668,7 @@ $('new').addEventListener('click', () => openMenu($('new'), [
 ]))
 $('file').addEventListener('change', () => $('file').files[0] && readBackup($('file').files[0]))
 search.addEventListener('input', refresh)
-makeSortable(grid, {
-  horizontal: !document.documentElement.classList.contains('popup'),
+makeSortable(list, {
   onMove: (id, target, after) => showBin ? null : moveTo(sortedNotes(), id, target, after)
 })
 document.addEventListener('keydown', event => {
@@ -707,6 +677,10 @@ document.addEventListener('keydown', event => {
     search.focus()
   }
 })
-document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && saveAllNow())
-addEventListener('pagehide', saveAllNow)
 refreshNow()
+
+if (location.search === '?import') {
+  // Browsers only open a file dialog after a click
+  history.replaceState(null, '', 'app.html')
+  ask({ title: 'Import a backup', text: 'A backup of this app, or one of Tomato Notes.', action: 'Choose file' }).then(yes => yes && chooseBackup())
+}
