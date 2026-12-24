@@ -2,6 +2,10 @@
 
 Notes and checklists that sync, encrypted, between an Android app and a browser extension.
 
+![The same notes in the toolbar window of the browser and in the Android app](docs/pictures/sync.png)
+
+![Three phones: a checklist, a text note with Markdown, and the widget on the home screen](docs/pictures/phone.png)
+
 | Folder | What |
 |---|---|
 | `extension/` | The toolbar window for Brave and Chrome (also opens as a tab), plain JavaScript without a build step |
@@ -11,6 +15,7 @@ Notes and checklists that sync, encrypted, between an Android app and a browser 
 | `docs/FORMAT.md` | The sync format, also for the Android app |
 | `test/` | `npm test`. `shared/vectors.json` holds fixed values the Android app must reproduce |
 | `tools/serve.mjs` | Shows the extension's page at a local address, for trying changes |
+| `tools/readme-pictures.mjs` | Makes the pictures above from the real app and extension, with made-up notes |
 | `tools/runtime-check.mjs` | Syncs two devices through the Worker in Cloudflare's runtime, on this PC only |
 
 ## Install the extension
