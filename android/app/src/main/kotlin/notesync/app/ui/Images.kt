@@ -48,7 +48,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,7 +68,7 @@ import notesync.app.saveToDownloads
 private const val IN_NOTE = 1080
 private const val LARGE = 2000
 private const val MAX_ZOOM = 6f
-private const val LARGEST_FILE = 50_000_000L
+private const val LARGEST_FILE = 50_000_000
 
 // Whether the clipboard holds an image. What it is gets read only when it is pasted.
 fun Context.hasCopiedImage(): Boolean = clipboard().primaryClipDescription?.let { it.hasMimeType("image/*") && !it.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) } == true
@@ -75,15 +77,29 @@ fun Context.copiedImages(): List<Uri> = clipboard().primaryClip?.let { clip -> L
 
 private fun Context.clipboard() = getSystemService(ClipboardManager::class.java)
 
+// Null when it is so large that it may not fit into memory
+private fun readLimited(input: InputStream): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val part = ByteArray(64 * 1024)
+    while (true) {
+        val count = input.read(part)
+        if (count < 0) {
+            return out.toByteArray()
+        }
+        out.write(part, 0, count)
+        if (out.size() > LARGEST_FILE) {
+            return null
+        }
+    }
+}
+
 private suspend fun Context.readImage(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
     // Another app must not be able to name one of this app's own files
     if (uri.scheme != ContentResolver.SCHEME_CONTENT) {
         return@withContext null
     }
     try {
-        // More than that may not fit into memory
-        val isTooLarge = contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length > LARGEST_FILE } == true
-        if (isTooLarge) null else contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        contentResolver.openInputStream(uri)?.use(::readLimited)
     } catch (_: IOException) {
         null
     } catch (_: SecurityException) {

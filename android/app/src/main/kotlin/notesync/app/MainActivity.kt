@@ -5,12 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -110,6 +112,7 @@ class NotesApp : Application(), LinkStore {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private suspend fun writeWeekly(backup: Backup, keys: Keys?) {
         if (withContext(Dispatchers.IO) { saveToDownloads(this@NotesApp, "notesync-${LocalDate.now()}.notesync", BACKUP_TYPE) { out -> out.buffered().use { backup.write(it, keys) } } }) {
             settings.edit().putLong("lastBackup", System.currentTimeMillis()).apply()
