@@ -80,6 +80,7 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.androidx.core.remoteviews)
     implementation(libs.google.code.scanner)
 
     testImplementation(platform(libs.androidx.compose.bom))

@@ -108,6 +108,43 @@ test('edits on both sides of a shared text', async () => {
   assert.ok(all.includes('mine') && all.includes('theirs'))
 })
 
+test('only the admin adds and removes people', async () => {
+  const { server, friendVault, pc, phone, friend, id, syncAll } = await group()
+  assert.equal((await pc.sync()).admin, true)
+  assert.equal((await friend.sync()).admin, false)
+
+  const person = await pc.addPerson('Anna')
+  await syncAll()
+  // On all of the admin's devices, and never in a backup
+  assert.equal(getField(phone.records('person')[0], 'name'), 'Anna')
+  assert.ok(!makeBackup(pc).includes('Anna'))
+  const keys = await deriveKeys(phone.personKey(person.id))
+  const anna = makeDevice({ keys, send: body => server.send(body, keys) })
+  await anna.create('note', { title: 'hers' })
+  await anna.joinShare(pc.shareKey(id))
+  assert.equal((await anna.sync()).refused, 0)
+  assert.deepEqual(titles(anna), ['Shopping', 'hers'])
+
+  // Nobody else can: not a friend, not a stranger, and not with the admin's address
+  await assert.rejects(friend.addPerson('Eve'), /403/)
+  assert.equal(friend.records('person').length, 0)
+  const stranger = await deriveKeys(newVaultKey())
+  const people = { add: [{ vault: stranger.vault, tokenHash: '0'.repeat(64) }], remove: [] }
+  await assert.rejects(server.send({ people }, stranger), /404/)
+  await assert.rejects(server.send({ people }, { vault: server.keys.vault, token: friendVault.keys.token }), /401/)
+  // The admin can't be replaced, and wrong lists change nothing
+  await assert.rejects(server.send({ people: { add: [{ vault: server.keys.vault, tokenHash: '0'.repeat(64) }], remove: [] } }), /400/)
+  for (const wrong of [null, {}, { add: [], remove: ['x'] }, { add: [{}], remove: [] }]) {
+    await assert.rejects(server.send({ people: wrong }), /400/)
+  }
+
+  await phone.removePerson(person.id)
+  await syncAll()
+  await assert.rejects(anna.sync(), /404/)
+  assert.equal(pc.records('person').length, 0)
+  assert.deepEqual(titles(friend), ['Shopping'])
+})
+
 test('strangers and people who were removed get nothing', async () => {
   const { server, friendVault, pc, id } = await group()
   const { vault, token } = await deriveKeys(pc.shareKey(id))
@@ -117,6 +154,9 @@ test('strangers and people who were removed get nothing', async () => {
   assert.deepEqual(await ask(null, [{ ...part, vault, token: '0'.repeat(64) }]), [{ refused: true }])
   // The vault of a person can't be opened as a shared one
   assert.deepEqual(await ask(null, [{ ...part, vault: server.keys.vault, token: server.keys.token }]), [{ refused: true }])
+  const other = await server.person()
+  await other.send(part)
+  assert.deepEqual(await ask(null, [{ ...part, vault: other.keys.vault, token: other.keys.token }]), [{ refused: true }])
   const stranger = await deriveKeys(newVaultKey())
   await assert.rejects(server.send({ ...part, shares: [{ ...part, vault, token }] }, stranger), /404/)
   await assert.rejects(server.send({ ...part, shares: [{ ...part, vault, token }, { ...part, vault, token }] }), /400/)

@@ -1,5 +1,6 @@
 // What a window shows about the sync: connect, status, the QR code for the phone
 import { makeCode, PAIRING, readCode, SHARING } from '../shared/crypto.js'
+import { getField } from '../shared/records.js'
 import { ask, h, showBox, showMessage } from './dom.js'
 import { getMeta, tellBackground } from './storage.js'
 
@@ -216,4 +217,48 @@ export async function addShared(engine) {
   await engine.load()
   await read()
   showMessage(engine.sharedNotes(share).length > 0 ? 'Shared note added' : status?.problem ? describe() : 'Nothing has arrived for this code yet')
+}
+
+// People who may sync on this server. Only the admin sees this.
+
+export const isAdmin = () => Boolean(link && status?.admin)
+
+export function showPeople(engine) {
+  const people = engine.records('person').sort((a, b) => getField(a, 'created') - getField(b, 'created'))
+  const nameOf = person => getField(person, 'name')
+  const change = async (message, done) => {
+    const worked = await tellBackground(message)
+    await engine.load()
+    showMessage(worked ? done : 'The server can’t be reached. Nothing was changed.')
+    return worked
+  }
+  const showPerson = async person => {
+    const { server } = await readCode(PAIRING, link.code)
+    await showCode(nameOf(person), `For ${nameOf(person)} only: whoever has this code can read all their notes. They paste it in menu, Sync.`, await makeCode(PAIRING, server, engine.personKey(person.id)))
+  }
+  const add = async () => {
+    const name = (await ask({ title: 'Add person', text: 'They get notes of their own and can’t see yours. The name is only for you.', action: 'Add', input: 'text' }))?.trim()
+    if (!name) {
+      showPeople(engine)
+      return
+    }
+    const before = new Set(engine.records('person').map(person => person.id))
+    if (await change({ addPerson: name }, `${name} can sync now`)) {
+      await showPerson(engine.records('person').find(person => !before.has(person.id)))
+    }
+  }
+  const remove = async person => {
+    if (await ask({ title: `Remove ${nameOf(person)}?`, text: 'They can no longer sync, also not shared notes. Their notes stay on their devices.', action: 'Remove' })) {
+      await change({ removePerson: person.id }, `${nameOf(person)} was removed`)
+    }
+    showPeople(engine)
+  }
+  const close = showBox(
+    h('h2', {}, 'People'),
+    h('p', {}, people.length > 0 ? 'Everyone has notes of their own on your server.' : 'Nobody but you yet. Add someone and give them their code.'),
+    h('ul', { className: 'people' }, ...people.map(person => h('li', {},
+      h('span', {}, nameOf(person)),
+      button('Code', () => showPerson(person)),
+      button('Remove', () => remove(person), 'danger')))),
+    h('div', { className: 'actions' }, button('Close', () => close()), button('Add person', add, 'primary')))
 }

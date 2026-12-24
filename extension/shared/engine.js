@@ -5,7 +5,7 @@
 // A shared note and its rows lie in a vault of their own, their "space": the id of the `share` record that holds its key.
 // That record is one of the person's own, so all their devices get it. It also holds what each person decides for
 // themselves about the note, such as the pin.
-import { decryptRecord, deriveKeys, encryptRecord, fromBase64Url, newVaultKey, toBase64Url } from './crypto.js'
+import { decryptRecord, deriveKeys, encryptRecord, fromBase64Url, newVaultKey, sha256, toBase64Url, toHex } from './crypto.js'
 import { compareOrder, getField, isGone, mergeRecords, mergeText, newId, orderBetween, sameRecord, stampDevice, withFields } from './records.js'
 
 const MAX_PUSH = 100
@@ -194,7 +194,8 @@ export class Engine {
     // No await from here to the save: an edit can't slip in between
     const rows = this.records('item').filter(item => getField(item, 'note') === id)
     const { conflictOf, ...values } = valuesOf(this.get(id))
-    const [own, shared] = split(values)
+    // was: for what points to the note, such as a widget
+    const [own, shared] = [{ ...split(values)[0], was: id }, split(values)[1]]
     const make = (kind, recordId, fields) => withFields({ id: recordId, kind, f: {} }, fields, this.clock)
     const note = make('note', newId(), shared)
     const copies = rows.map(row => make('item', newId(), { ...valuesOf(row), note: note.id }))
@@ -225,6 +226,34 @@ export class Engine {
   // The notes of a share that have arrived
   sharedNotes(share) {
     return this.records('note').filter(note => this.state.entries[note.id].space === share)
+  }
+
+  // People. Only the server decides who is an admin; these just fail for everyone else. The `person` records hold the
+  // keys, so the admin can show a code again, on all their devices.
+
+  async addPerson(name) {
+    const key = newVaultKey()
+    const { vault, token } = await deriveKeys(key)
+    const tokenHash = toHex(await sha256(new TextEncoder().encode(token)))
+    await this.#changePeople({ add: [{ vault, tokenHash }], remove: [] })
+    return this.create('person', { name, key: toBase64Url(key), created: Date.now() })
+  }
+
+  async removePerson(id) {
+    const { vault } = await deriveKeys(this.personKey(id))
+    await this.#changePeople({ add: [], remove: [vault] })
+    await this.update(id, { gone: true })
+  }
+
+  personKey(id) {
+    return fromBase64Url(getField(this.get(id), 'key'))
+  }
+
+  async #changePeople(people) {
+    const answer = await this.send({ people })
+    if (answer?.people !== true) {
+      throw new Error('Not an answer of the server')
+    }
   }
 
   // Removes what belongs to shared notes that were left, from this device only
@@ -275,7 +304,7 @@ export class Engine {
 
   // The own vault and all shared ones go into the same request, so many shared notes don't mean many requests
   async #syncAll() {
-    const result = { received: 0, sent: 0, conflicts: 0, unreadable: 0, tooLong: 0, refused: 0 }
+    const result = { received: 0, sent: 0, conflicts: 0, unreadable: 0, tooLong: 0, refused: 0, admin: false }
     // Too long to be sent: id -> that version of the record
     const tooLong = new Map()
     const settled = new Set()
@@ -362,6 +391,7 @@ export class Engine {
         // Left on another device, as this sync just told
         await this.#forgetLeft()
         result.tooLong = tooLong.size
+        result.admin = mine.admin === true
         return result
       }
     }

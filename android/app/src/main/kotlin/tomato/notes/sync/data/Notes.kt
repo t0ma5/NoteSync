@@ -45,6 +45,9 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
 
     // Runs after a change that was made on this device
     var onChange: () -> Unit = {}
+
+    // Runs after any change, also one that came from the server
+    var onSaved: () -> Unit = {}
     private val rowsByNote by derivedStateOf {
         records("item").sortedWith(byOrder).groupBy { it.text("note") }
     }
@@ -94,10 +97,15 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
 
     // Writing
 
+    private fun save(changed: List<Entry>, sync: SyncState? = null, removed: List<String> = emptyList()) {
+        storage.save(changed, sync, removed)
+        onSaved()
+    }
+
     private fun put(changed: List<Entry>) {
         if (changed.isNotEmpty()) {
             entries = entries + changed.associateBy { it.record.id }
-            storage.save(changed)
+            save(changed)
             onChange()
         }
     }
@@ -229,7 +237,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         val note = Record(newId(), "note").with(values.filterKeys { it !in OWN_FIELDS }, clock)
         val copies = rows(id).map { row -> Record(newId(), "item").with(row.f.mapValues { it.value.value } + ("note" to note.id), clock) }
         val old = (rows(id).map { it.id } + id).mapNotNull { changed(it, mapOf("gone" to true)) }
-        val own = Record(share, "share").with(values.filterKeys { it in OWN_FIELDS } + ("key" to keyText(key)), clock)
+        val own = Record(share, "share").with(values.filterKeys { it in OWN_FIELDS } + mapOf("key" to keyText(key), "was" to id), clock)
         put(listOf(Entry(own)) + (listOf(note) + copies).map { Entry(it, space = share) } + old)
         return note.id
     }
@@ -248,6 +256,19 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         return id
     }
 
+    // Follows a note that got a new id by being shared, for what points to it from outside. Null when it is gone.
+    fun current(id: String): String? = if (get(id) != null) id else {
+        entries.values.firstOrNull { isActive(it) && it.record.text("was") == id }?.let { sharedNotes(it.record.id).firstOrNull()?.id }
+    }
+
+    // People this server lets in, for the admin only. Their keys are here, so a code can be shown again.
+    fun people(): List<Record> = records("person").sortedBy { it.number("created") }
+
+    fun addPerson(name: String, key: ByteArray): String =
+        create("person", mapOf("name" to name, "key" to keyText(key), "created" to System.currentTimeMillis())).id
+
+    fun personKey(id: String): ByteArray? = get(id)?.let { Base64.getUrlDecoder().decode(it.text("key")) }
+
     // The notes of a share that have arrived
     fun sharedNotes(share: String) = records("note").filter { entries[it.id]?.space == share }
 
@@ -262,7 +283,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         if (removed.isNotEmpty() || shares.size < syncState.shares.size) {
             entries = entries - removed
             syncState = syncState.copy(shares = shares)
-            storage.save(emptyList(), syncState, removed.toList())
+            save(emptyList(), syncState, removed.toList())
         }
     }
 
@@ -283,7 +304,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     fun startOver(epoch: String?, space: String? = null) {
         setState(space, SyncState(epoch))
         entries = entries.mapValues { (_, entry) -> if (entry.space == space) entry.copy(seq = 0, dirty = true) else entry }
-        storage.save(entries.values.toList(), syncState)
+        save(entries.values.toList(), syncState)
     }
 
     // received: records of the server with their numbers. accepted: what was sent and stored there.
@@ -306,7 +327,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         }
         setState(space, stateOf(space).copy(cursor = cursor))
         entries = entries + changed
-        storage.save(changed.values.toList(), syncState)
+        save(changed.values.toList(), syncState)
     }
 
     // The new entry, and a second one when a text had to be kept twice. That is a note of the person's own, also when the

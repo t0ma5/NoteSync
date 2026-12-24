@@ -8,8 +8,10 @@ const TYPES = { TYPE_TEXT: 'text', TYPE_CHECKLIST: 'checklist', TYPE_COUNTER: 'c
 
 export const needsPassword = text => text.startsWith(TOMATO_PREFIX)
 
+// Without the people: their keys open all their notes, and a backup is a readable file
 export function makeBackup(engine) {
-  return JSON.stringify({ format: FORMAT, version: 1, records: Object.values(engine.state.entries).map(({ record, space }) => space ? { ...record, space } : record) })
+  const entries = Object.values(engine.state.entries).filter(({ record }) => record.kind !== 'person')
+  return JSON.stringify({ format: FORMAT, version: 1, records: entries.map(({ record, space }) => space ? { ...record, space } : record) })
 }
 
 // Tomato Notes: salt (16) | iv (12) | AES-256-GCM, key from PBKDF2-HMAC-SHA256. Returns null for a wrong password.

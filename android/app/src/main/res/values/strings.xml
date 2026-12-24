@@ -122,4 +122,29 @@
     <string name="shared_not_yet">Nothing has arrived for this code yet</string>
     <string name="shared_added">Shared note added</string>
     <string name="shared_stays">Shared notes stay with the others.</string>
+
+    <string name="people">People</string>
+    <string name="people_empty">Nobody but you yet. Add someone and give them their code.</string>
+    <string name="people_text">Everyone has notes of their own on your server.</string>
+    <string name="add_person">Add person</string>
+    <string name="add_person_text">They get notes of their own and can’t see yours. The name is only for you.</string>
+    <string name="name">Name</string>
+    <string name="code">Code</string>
+    <string name="remove">Remove</string>
+    <string name="remove_question">Remove %1$s?</string>
+    <string name="remove_text">They can no longer sync, also not shared notes. Their notes stay on their devices.</string>
+    <string name="person_code_text">For %1$s only: whoever has this code can read all their notes. They paste it in menu, Sync.</string>
+    <string name="people_failed">The server can’t be reached. Nothing was changed.</string>
+
+    <string name="widget_name">Note</string>
+    <string name="widget_description">A note or a list on your home screen</string>
+    <string name="choose_note">Choose a note</string>
+    <string name="background">Background</string>
+    <string name="look_clear">Clear</string>
+    <string name="look_glass">Glass</string>
+    <string name="look_dark">Dark</string>
+    <string name="empty_list">Nothing in this list</string>
+    <string name="preview_title">Shopping</string>
+    <string name="preview_one">Milk</string>
+    <string name="preview_two">Bread</string>
 </resources>

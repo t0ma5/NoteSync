@@ -10,33 +10,39 @@ class Refused extends Error {}
 const notes = openNotes(() => {}, { isBackground: true })
 
 // The link: { code, joined } - joined = the notes that were here before, until the first sync is through
+async function open(link) {
+  const engine = await notes
+  const { server, vaultKey } = await readCode(PAIRING, link.code)
+  const { encryptKey, token, vault } = await deriveKeys(vaultKey)
+  engine.encryptKey = encryptKey
+  engine.send = async body => {
+    const response = await fetch(`${server}/v1/${vault}/sync`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+      credentials: 'omit',
+      signal: AbortSignal.timeout(TIMEOUT)
+    })
+    if ([401, 403, 404].includes(response.status)) {
+      throw new Refused()
+    }
+    if (!response.ok) {
+      throw new Error(`Status ${response.status}`)
+    }
+    return response.json()
+  }
+  await engine.load()
+  return engine
+}
+
 async function syncOnce() {
   const link = await getMeta('link')
   if (!link) {
     return
   }
-  const engine = await notes
+  const { channel } = await notes
   try {
-    const { server, vaultKey } = await readCode(PAIRING, link.code)
-    const { encryptKey, token, vault } = await deriveKeys(vaultKey)
-    engine.encryptKey = encryptKey
-    engine.send = async body => {
-      const response = await fetch(`${server}/v1/${vault}/sync`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: JSON.stringify(body),
-        credentials: 'omit',
-        signal: AbortSignal.timeout(TIMEOUT)
-      })
-      if ([401, 403, 404].includes(response.status)) {
-        throw new Refused()
-      }
-      if (!response.ok) {
-        throw new Error(`Status ${response.status}`)
-      }
-      return response.json()
-    }
-    await engine.load()
+    const engine = await open(link)
     let result = await engine.sync()
     const { unreadable } = result
     if (link.joined) {
@@ -45,13 +51,24 @@ async function syncOnce() {
       await setMeta('link', { code: link.code })
     }
     const problem = unreadable > 0 ? 'unreadable' : result.tooLong > 0 ? 'tooLong' : result.refused > 0 ? 'shareRefused' : null
-    await setMeta('status', { time: Date.now(), problem })
+    await setMeta('status', { time: Date.now(), problem, admin: result.admin })
   } catch (error) {
     const last = await getMeta('status')
-    await setMeta('status', { time: last?.time ?? null, problem: error instanceof Refused ? 'refused' : 'offline' })
+    await setMeta('status', { ...last, time: last?.time ?? null, problem: error instanceof Refused ? 'refused' : 'offline' })
   }
-  engine.channel.postMessage('status')
+  channel.postMessage('status')
 }
+
+// work(engine) changes who may sync. Resolves to whether that worked.
+const changePeople = work => inTurn(async () => {
+  try {
+    await work(await open(await getMeta('link')))
+  } catch {
+    return false
+  }
+  await syncOnce()
+  return true
+})
 
 // One after the other, never two at once
 let queue = Promise.resolve()
@@ -95,6 +112,10 @@ chrome.runtime.onMessage.addListener((message, sender, answer) => {
     clearTimeout(timer)
     timer = setTimeout(sync, WAIT_AFTER_CHANGE)
     return false
+  }
+  if (message.addPerson || message.removePerson) {
+    changePeople(engine => message.addPerson ? engine.addPerson(message.addPerson) : engine.removePerson(message.removePerson)).then(answer)
+    return true
   }
   const work = message === 'sync' ? sync() : link(message.link)
   work.then(() => answer(true), () => answer(false))

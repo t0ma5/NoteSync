@@ -26,6 +26,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,10 +78,13 @@ class Messages(private val scope: CoroutineScope, private val host: SnackbarHost
 }
 
 @Composable
-fun NotesScreens(notes: Notes?, sync: Sync?, light: Boolean, onLight: (Boolean) -> Unit) {
+fun NotesScreens(notes: Notes?, sync: Sync?, toOpen: String?, onOpened: () -> Unit, light: Boolean, onLight: (Boolean) -> Unit) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var isNew by rememberSaveable { mutableStateOf(false) }
     var showSync by rememberSaveable { mutableStateOf(false) }
+    var showPeople by rememberSaveable { mutableStateOf(false) }
+    // Saves what is typed in the open note but not added yet
+    val finishNote = remember { mutableStateOf({}) }
     var addShared by rememberSaveable { mutableStateOf(false) }
     var shareId by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -93,19 +97,33 @@ fun NotesScreens(notes: Notes?, sync: Sync?, light: Boolean, onLight: (Boolean) 
         if (notes == null || sync == null) {
             return@Surface
         }
+        LaunchedEffect(toOpen) {
+            if (toOpen != null) {
+                val id = notes.current(toOpen)
+                if (id != null && id != openId) {
+                    finishNote.value()
+                    isNew = false
+                    openId = id
+                }
+                onOpened()
+            }
+        }
         Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
             val note = openId?.let(notes::get)?.takeIf { it.number("trashed") == 0L }
             if (note == null) {
                 val files = rememberBackupFiles(notes, messages)
-                ListScreen(notes, listState, messages, files, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, light, onLight) { id, new ->
+                ListScreen(notes, listState, messages, files, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, light, onLight) { id, new ->
                     openId = id
                     isNew = new
                 }
             } else {
-                NoteScreen(notes, note, isNew, messages, { shareId = note.id }) { openId = null }
+                NoteScreen(notes, note, isNew, messages, finishNote, { shareId = note.id }) { openId = null }
             }
             if (showSync) {
                 SyncBox(sync, scope, messages) { showSync = false }
+            }
+            if (showPeople) {
+                PeopleBox(notes, sync, scope, messages) { showPeople = false }
             }
             if (addShared) {
                 AddSharedBox(sync, scope, messages) { addShared = false }

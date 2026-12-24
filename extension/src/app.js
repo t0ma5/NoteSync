@@ -3,7 +3,7 @@ import { importBackup, makeBackup, needsPassword, openTomatoBackup } from './bac
 import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
 import { renderMarkdown } from './markdown.js'
 import { openNotes } from './storage.js'
-import { addShared, askToShare, showShareCode, showSync, startSync } from './sync.js'
+import { addShared, askToShare, isAdmin, showPeople, showShareCode, showSync, startSync } from './sync.js'
 
 const PINNED_ROWS = 12
 const BIN_DAYS = 30
@@ -643,6 +643,7 @@ function mainMenu() {
       await addShared(engine)
       refresh()
     }],
+    isAdmin() && ['People', () => showPeople(engine)],
     ['Import backup', chooseBackup],
     ['Save backup', saveBackup],
     null,

@@ -96,9 +96,7 @@ async function openBrowser(name) {
 
 const vaultKey = newVaultKey()
 const keys = await deriveKeys(vaultKey)
-const friendKey = newVaultKey()
-const people = [keys, await deriveKeys(friendKey)]
-let server = await startServer(people, join(folder, 'server'))
+let server = await startServer([keys], join(folder, 'server'))
 const { port } = await server.ready
 const code = await makeCode(PAIRING, `http://localhost:${port}`, vaultKey)
 
@@ -162,7 +160,7 @@ try {
   await pageA.run("button('Back').click(); type($('.add'), 'Eggs'); $('.add').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); await wait(200); " + sync)
   assert.equal(await pageA.run("return $('#sync-state').textContent"), 'Offline')
   await pageA.picture('offline')
-  server = await startServer(people, join(folder, 'server'), Number(port))
+  server = await startServer([keys], join(folder, 'server'), Number(port))
   await pageA.run(sync)
   assert.equal(await pageA.run("return $('#sync-state').textContent"), '')
   assert.deepEqual(await pageB.run(sync + "button('Back').click(); await wait(100); return [...document.querySelectorAll('.note .text')].map(e => e.textContent)"), ['Milk', 'Eggs'])
@@ -176,7 +174,17 @@ try {
 
   // B now belongs to a friend, who connects with a pairing code of their own
   await pageB.run("button('Menu').click(); await wait(100); button('Sync').click(); await wait(200); button('Disconnect').click(); await wait(200); button('Disconnect').click(); await wait(500)")
-  await pageB.run(connectWith(await makeCode(PAIRING, `http://localhost:${port}`, friendKey)))
+  const friendCode = await pageA.run(`
+    let copied; navigator.clipboard.writeText = async text => { copied = text }
+    button('Menu').click(); await wait(100); button('People').click(); await wait(100); button('Add person').click(); await wait(100)
+    type($('#question input'), 'Mika'); button('Add', $('#question')).click()
+    await until(() => $('.qr')); button('Copy code').click(); await wait(100); button('Close').click(); await wait(100)
+    button('Menu').click(); await wait(100); button('People').click(); await until(() => $('.people li')); return copied`)
+  await pageA.picture('people')
+  await pageA.run("button('Close').click()")
+  await wait(3500)
+  await pageB.run(connectWith(friendCode))
+  assert.equal(await pageB.run(sync + "button('Menu').click(); await wait(100); const seen = Boolean(button('People')); document.querySelector('.menu').hidePopover(); return seen"), false)
   const shareCode = await pageA.run(`
     let copied; navigator.clipboard.writeText = async text => { copied = text }
     button('Shopping').click(); await wait(100); type($('#editor .add'), 'Half typed')
@@ -199,6 +207,12 @@ try {
   assert.deepEqual(await pageA.run(sync + `return ${shownRows}`), ['Milk', 'Eggs', 'Half typed', 'From the friend', 'Bread'])
   assert.deepEqual(await pageA.run("button('Back').click(); await wait(100); return titles()"), ['Plan', 'Shopping'])
   console.log('shared with a friend: both see the same rows, and only of that note')
+
+  await pageA.run(`button('Menu').click(); await wait(100); button('People').click(); await wait(100); button('Remove').click(); await wait(100)
+    button('Remove', $('#question')).click(); await until(() => $('#question').open && !$('.people li') && button('Add person')); button('Close').click()`)
+  await wait(3500)
+  assert.equal(await pageB.run(sync + "return $('#sync-state').textContent"), 'Not synced')
+  console.log('added and removed in the People menu, which only the admin has')
   assert.deepEqual([...a.problems, ...b.problems], [])
   failed = false
 } finally {

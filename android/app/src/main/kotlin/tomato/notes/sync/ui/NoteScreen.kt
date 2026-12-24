@@ -31,7 +31,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,7 +70,7 @@ import tomato.notes.sync.data.Record
 import tomato.notes.sync.data.TEXT
 
 @Composable
-fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, onShare: () -> Unit, onClose: () -> Unit) {
+fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, finish: MutableState<() -> Unit>, onShare: () -> Unit, onClose: () -> Unit) {
     val id = note.id
     val type = note.text("type")
     val readOnly = note.flag("readOnly")
@@ -90,14 +93,21 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, o
             newTags = null
         }
     }
-    val close = {
+    val finishNow = {
         saveTags()
         // A row that was typed but not confirmed
         notes.addRows(id, newRow)
         newRow = ""
         notes.deleteIfEmpty(id)
+    }
+    val close = {
+        finishNow()
         onClose()
     }
+    DisposableEffect(id) {
+        onDispose { finish.value = {} }
+    }
+    SideEffect { finish.value = finishNow }
     val nothingToShare = stringResource(R.string.nothing_to_share)
     val share = {
         saveTags()

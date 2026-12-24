@@ -13,8 +13,7 @@ import { startServer } from './local-server.mjs'
 const folder = mkdtempSync(join(tmpdir(), 'tomato-cross-'))
 const vaultKey = newVaultKey()
 const keys = await deriveKeys(vaultKey)
-const friendKey = newVaultKey()
-const server = await startServer([keys, await deriveKeys(friendKey)], folder)
+const server = await startServer([keys], folder)
 const address = `http://localhost:${(await server.ready).port}`
 
 const pc = new Engine({
@@ -44,6 +43,8 @@ try {
   await pc.create('item', { note: party.id, text: 'Cake', done: false, order: 'V' })
   const shared = await pc.shareNote(party.id)
   await pc.sync()
+  const friend = await pc.addPerson('Friend')
+  await pc.sync()
   // Not sent before the phone has changed the same note
   await pc.update(plan.id, { body: 'ONE\ntwo\nthree' })
 
@@ -52,7 +53,7 @@ try {
     env: {
       ...process.env,
       PAIRING_CODE: await makeCode(PAIRING, address, vaultKey),
-      FRIEND_CODE: await makeCode(PAIRING, address, friendKey),
+      FRIEND_CODE: await makeCode(PAIRING, address, pc.personKey(friend.id)),
       SHARING_CODE: await makeCode(SHARING, address, pc.shareKey(shared))
     },
     stdio: 'inherit'

@@ -10,5 +10,5 @@
     "bindings": [{ "name": "VAULT", "class_name": "Vault" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }]
-  // Secret: VAULTS, the people who may sync, made by tools/new-vault.mjs. The address is given at every deploy, see README.md.
+  // Secret: ADMINS, made by tools/new-vault.mjs. Everyone else is added in the app. The address is given at every deploy, see README.md.
 }

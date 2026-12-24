@@ -7,6 +7,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.GeneralSecurityException
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +43,8 @@ enum class Problem { OFFLINE, REFUSED, UNREADABLE, TOO_LONG, SHARE_REFUSED }
 
 enum class Joined { ADDED, NOT_YET, INCOMPLETE, PAIRING_CODE, OTHER_SERVER }
 
-data class SyncStatus(val time: Long? = null, val problem: Problem? = null)
+// admin: may add and remove people, as the server says
+data class SyncStatus(val time: Long? = null, val problem: Problem? = null, val admin: Boolean = false)
 
 class RefusedException : IOException("The server refused the code")
 
@@ -133,6 +136,37 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         return if (notes.sharedNotes(share).isEmpty()) Joined.NOT_YET else Joined.ADDED
     }
 
+    // People. The server refuses this from everyone but the admin.
+
+    fun personCode(id: String): String? = notes.personKey(id)?.let { key -> pairing()?.let { makeCode(PAIRING, it.server, key) } }
+
+    // Returns the id of the new person, or null when the server could not be reached
+    suspend fun addPerson(name: String): String? {
+        val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val keys = Keys(key)
+        val tokenHash = MessageDigest.getInstance("SHA-256").digest(keys.token.toByteArray()).toHex()
+        val person = JsonObject(mapOf("vault" to JsonPrimitive(keys.vault), "tokenHash" to JsonPrimitive(tokenHash)))
+        return if (changePeople(add = listOf(person))) notes.addPerson(name, key) else null
+    }
+
+    suspend fun removePerson(id: String): Boolean {
+        val vault = Keys(notes.personKey(id) ?: return false).vault
+        return changePeople(remove = listOf(JsonPrimitive(vault))).also { if (it) notes.update(id, "gone" to true) }
+    }
+
+    private suspend fun changePeople(add: List<JsonObject> = emptyList(), remove: List<JsonPrimitive> = emptyList()): Boolean = turn.withLock {
+        val pairing = pairing() ?: return@withLock false
+        val people = JsonObject(mapOf("add" to JsonArray(add), "remove" to JsonArray(remove)))
+        try {
+            val answer = transport.send(pairing, Keys(pairing.vaultKey), JsonObject(mapOf("people" to people)).toString())
+            Json.parseToJsonElement(answer).jsonObject["people"]?.jsonPrimitive?.booleanOrNull == true
+        } catch (_: IOException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
     suspend fun disconnect() = turn.withLock {
         store.code = null
         store.joined = null
@@ -142,9 +176,9 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
 
     suspend fun sync() = turn.withLock {
         val pairing = pairing() ?: return@withLock
+        val result = Result()
         val problem = try {
             val keys = Keys(pairing.vaultKey)
-            val result = Result()
             exchange(pairing, keys, result)
             store.joined?.let { joined ->
                 notes.deleteDoubles(joined)
@@ -168,7 +202,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
             Problem.OFFLINE
         }
         val failed = problem == Problem.OFFLINE || problem == Problem.REFUSED
-        show(SyncStatus(if (failed) status.time else System.currentTimeMillis(), problem))
+        show(if (failed) status.copy(problem = problem) else SyncStatus(System.currentTimeMillis(), problem, result.admin))
     }
 
     private fun show(new: SyncStatus) {
@@ -181,6 +215,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
     private class Result {
         var unreadable = 0
         var refused = 0
+        var admin = false
         // Record id -> the version of it that is too long to be sent
         val tooLong = mutableMapOf<String, Record>()
     }
@@ -255,6 +290,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
             val body = JsonObject(parts.first().toJson() + shares).toString()
             val answer = Json.parseToJsonElement(transport.send(pairing, keys, body)).jsonObject
             val answers = listOf(answer) + if (parts.size > 1) answer.getValue("shares").jsonArray.map { it.jsonObject } else emptyList()
+            result.admin = answer["admin"]?.jsonPrimitive?.booleanOrNull == true
             require(answers.size == parts.size) { "Not one answer for each part" }
 
             for ((part, partAnswer) in parts.zip(answers)) {

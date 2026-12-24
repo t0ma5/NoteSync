@@ -4,7 +4,7 @@ import { deriveKeys, newVaultKey, sha256, toHex } from '../extension/shared/cryp
 import { Engine, emptyState } from '../extension/shared/engine.js'
 import { Clock, getField, newDeviceId } from '../extension/shared/records.js'
 import { handleRequest } from '../worker/src/handler.js'
-import { createTables, isAllowed, syncRecords } from '../worker/src/store.js'
+import { changePeople, createTables, isAllowed, readPeople, syncRecords } from '../worker/src/store.js'
 
 export function memorySql() {
   const db = new DatabaseSync(':memory:')
@@ -16,17 +16,14 @@ export function memorySql() {
   }
 }
 
-// One server. person() adds someone with their own vault; the server itself stands for the first one.
+// One server. person() adds someone with their own vault; the server itself stands for the admin.
 export async function makeServer(vaultKey = newVaultKey()) {
   const keys = await deriveKeys(vaultKey)
-  const people = {}
-  const allow = async ({ vault, token }) => { people[vault] = toHex(await sha256(new TextEncoder().encode(token))) }
-  await allow(keys)
+  const hash = async ({ token }) => toHex(await sha256(new TextEncoder().encode(token)))
+  const list = memorySql()
   const server = {
     keys,
-    get env() {
-      return { VAULTS: JSON.stringify(people) }
-    },
+    env: { ADMINS: JSON.stringify({ [keys.vault]: await hash(keys) }) },
     databases: new Map(),
     requests: 0,
     online: true,
@@ -46,13 +43,17 @@ export async function makeServer(vaultKey = newVaultKey()) {
     },
     async person() {
       const theirs = await deriveKeys(newVaultKey())
-      await allow(theirs)
+      changePeople(list, { add: [{ vault: theirs.vault, tokenHash: await hash(theirs) }], remove: [] })
       return { keys: theirs, send: (body, who) => this.send(body, who ?? theirs) }
     },
     fetch(path, init) {
-      return handleRequest(new Request(`https://sync.test${path}`, init), this.env, async (vault, tokenHash, body) => {
-        const sql = this.database(vault)
-        return tokenHash === null || isAllowed(sql, tokenHash) ? syncRecords(sql, body) : null
+      return handleRequest(new Request(`https://sync.test${path}`, init), this.env, {
+        sync: async (vault, access, body) => {
+          const sql = this.database(vault)
+          return isAllowed(sql, access) ? syncRecords(sql, body) : null
+        },
+        find: async vault => new Map(readPeople(list)).get(vault),
+        change: async change => changePeople(list, change)
       })
     },
     async send(body, who = keys) {

@@ -1,23 +1,51 @@
 import { DurableObject } from 'cloudflare:workers'
 import { handleRequest } from './handler.js'
-import { createTables, isAllowed, syncRecords } from './store.js'
+import { changePeople, createTables, isAllowed, readPeople, syncRecords } from './store.js'
 
-// One for each person and one for each shared note, with its encrypted records in a SQLite database of its own
+// Not the id of a vault, those are 32 hex digits
+const LIST = 'people'
+// How long a removed person can still get in, and how soon after the last look an unknown one is looked up again
+const KEEP_MS = 60_000
+const LOOK_AGAIN_MS = 3000
+
+// One for each person and one for each shared note, with its encrypted records in a SQLite database of its own. One more
+// holds the list of people.
 export class Vault extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env)
-    createTables(ctx.storage.sql)
+  sync(access, body) {
+    const { sql } = this.ctx.storage
+    return this.ctx.storage.transactionSync(() => {
+      createTables(sql)
+      return isAllowed(sql, access) ? syncRecords(sql, body) : null
+    })
   }
 
-  // tokenHash: null when it was checked already
-  sync(tokenHash, body) {
-    const { sql } = this.ctx.storage
-    return this.ctx.storage.transactionSync(() => tokenHash === null || isAllowed(sql, tokenHash) ? syncRecords(sql, body) : null)
+  people() {
+    return readPeople(this.ctx.storage.sql)
+  }
+
+  changePeople(change) {
+    this.ctx.storage.transactionSync(() => changePeople(this.ctx.storage.sql, change))
   }
 }
 
-export default {
-  fetch(request, env) {
-    return handleRequest(request, env, (vault, tokenHash, body) => env.VAULT.getByName(vault).sync(tokenHash, body))
+// Kept in memory, so most requests need no second object, and strangers can't wake one with every request
+let known = { time: 0, people: new Map() }
+
+const makeStore = ({ VAULT }) => ({
+  sync: (vault, access, body) => VAULT.getByName(vault).sync(access, body),
+  async find(vault) {
+    const age = Date.now() - known.time
+    if (age > KEEP_MS || (age > LOOK_AGAIN_MS && !known.people.has(vault))) {
+      known = { time: Date.now(), people: new Map(await VAULT.getByName(LIST).people()) }
+    }
+    return known.people.get(vault)
+  },
+  async change(change) {
+    await VAULT.getByName(LIST).changePeople(change)
+    known.time = 0
   }
+})
+
+export default {
+  fetch: (request, env) => handleRequest(request, env, makeStore(env))
 }

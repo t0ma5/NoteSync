@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -42,11 +43,14 @@ import tomato.notes.sync.data.Database
 import tomato.notes.sync.data.Notes
 import tomato.notes.sync.data.Problem
 import tomato.notes.sync.data.Record
+import tomato.notes.sync.data.Sync
 import tomato.notes.sync.data.SyncState
+import tomato.notes.sync.data.SyncStatus
 import tomato.notes.sync.data.TEXT
 import tomato.notes.sync.data.importBackup
 import tomato.notes.sync.data.with
 import tomato.notes.sync.ui.Messages
+import tomato.notes.sync.ui.NotesScreens
 import tomato.notes.sync.ui.NotesTheme
 import tomato.notes.sync.ui.SyncBox
 
@@ -234,6 +238,37 @@ class ScreensTest {
         picture("shared")
         assertEquals(6, notes.list().size)
         rule.waitUntil(5_000) { Database(app).use { it.load() }.toSet() == notes.allEntries().toSet() }
+    }
+
+    @Test
+    fun `the people of the admin`() {
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("People").assertDoesNotExist()
+        rule.onNodeWithText("Bin").performClick()
+        rule.runOnIdle {
+            app.code = makeCode("http://localhost:9")
+            app.status = SyncStatus(1, null, admin = true)
+            notes.addPerson("Mika", ByteArray(32))
+            notes.addPerson("Someone with a very long name", ByteArray(32) { 1 })
+        }
+        // As after a restart
+        val restarted = Sync(notes, app, MainScope())
+        rule.runOnUiThread {
+            rule.activity.setContent { NotesTheme(false) { NotesScreens(notes, restarted, null, {}, false) {} } }
+        }
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("People").performClick()
+        rule.onNodeWithText("Mika").assertIsDisplayed()
+        picture("people")
+        rule.onAllNodesWithText("CODE").onFirst().performClick()
+        rule.onNodeWithText("COPY CODE").assertIsDisplayed()
+        rule.onNodeWithText("CLOSE").performClick()
+        rule.onAllNodesWithText("REMOVE").onLast().performClick()
+        rule.onNodeWithText("Remove Someone with a very long name?").assertIsDisplayed()
+        // The server can't be reached: nothing changes
+        rule.onNodeWithText("REMOVE").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Mika").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(2, notes.people().size)
     }
 
     @Test

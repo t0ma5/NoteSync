@@ -1,12 +1,15 @@
-// Checks a request before anything is stored. The people who may sync are set at deploy time, as { vault id: hash of its
-// token }, so strangers can't create anything, and a wrong request never wakes a Durable Object. Shared notes have vaults
-// of their own. Those come inside the request of a known person, who may also start new ones.
+// Checks a request before anything is stored. The admin is set at deploy time (ADMINS, as { vault id: hash of its token }),
+// so nobody can become one by changing an app. Only an admin adds and removes other people. Strangers can't create
+// anything. Shared notes have vaults of their own. Those come inside the request of a known person, who may also start
+// new ones.
 import { sha256, toHex } from '../../extension/shared/crypto.js'
+import { OWN } from './store.js'
 
 const MAX_BODY_BYTES = 8_000_000
 const MAX_RECORD_CHARS = 1_500_000
 const MAX_PUSH = 200
 const MAX_SHARES = 40
+const MAX_PEOPLE_CHANGE = 50
 
 const answer = (status, body) => new Response(body === undefined ? null : JSON.stringify(body), {
   status,
@@ -61,30 +64,45 @@ const isSyncRequest = ({ shares, ...own }) => isPart(own) &&
 
 const hashOf = async token => toHex(await sha256(new TextEncoder().encode(token)))
 
-function readPeople(env) {
+function readAdmins(env) {
   try {
-    return new Map(Object.entries(JSON.parse(env.VAULTS)))
+    return new Map(Object.entries(JSON.parse(env.ADMINS)))
   } catch {
     return new Map()
   }
 }
 
-// sync(vault, tokenHash, body): tokenHash is null for a person's own vault, which is checked here already. For a shared
-// one it resolves to null when the token is wrong.
-export async function handleRequest(request, env, sync) {
-  const people = readPeople(env)
-  if (people.size === 0) {
+const isVault = vault => typeof vault === 'string' && /^[0-9a-f]{32}$/.test(vault)
+const isPeopleChange = change => change !== null && typeof change === 'object' &&
+  Array.isArray(change.add) && Array.isArray(change.remove) && change.add.length + change.remove.length <= MAX_PEOPLE_CHANGE &&
+  change.add.every(person => isVault(person?.vault) && typeof person.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(person.tokenHash)) &&
+  change.remove.every(isVault)
+
+// store: find(vault) resolves to the hash of a person's token or undefined, change({ add, remove }) changes who is known,
+// and sync(vault, access, body) syncs. access is OWN for a person's own vault, which is checked here already, and the
+// hash of the token for a shared one. It resolves to null when that is not the right one.
+export async function handleRequest(request, env, store) {
+  const admins = readAdmins(env)
+  if (admins.size === 0) {
     return answer(503)
   }
   const vault = new URL(request.url).pathname.match(/^\/v1\/([0-9a-f]{32})\/sync$/)?.[1]
-  if (!people.has(vault)) {
+  if (!vault) {
     return answer(404)
   }
   if (request.method !== 'POST') {
     return answer(405)
   }
   const token = request.headers.get('Authorization')?.match(/^Bearer ([0-9a-f]{64})$/)?.[1]
-  if (!token || !sameText(await hashOf(token), people.get(vault))) {
+  if (!token) {
+    return answer(401)
+  }
+  const isAdmin = admins.has(vault)
+  const expected = isAdmin ? admins.get(vault) : await store.find(vault)
+  if (!expected) {
+    return answer(404)
+  }
+  if (!sameText(await hashOf(token), expected)) {
     return answer(401)
   }
 
@@ -101,6 +119,17 @@ export async function handleRequest(request, env, sync) {
   if (body === null || typeof body !== 'object') {
     return answer(400)
   }
+  if ('people' in body) {
+    if (!isAdmin) {
+      return answer(403)
+    }
+    // An admin is never in the list, so they can't lock themselves out
+    if (!isPeopleChange(body.people) || body.people.add.some(person => admins.has(person.vault))) {
+      return answer(400)
+    }
+    await store.change(body.people)
+    return answer(200, { people: true })
+  }
   const { shares = [], ...own } = body
   if (!isSyncRequest({ ...own, shares })) {
     return answer(400)
@@ -113,9 +142,13 @@ export async function handleRequest(request, env, sync) {
     return answer(413)
   }
   const [mine, ...others] = await Promise.all([
-    sync(vault, null, own),
+    store.sync(vault, OWN, own),
     ...shares.map(async ({ vault: shared, token: key, ...part }) =>
-      (people.has(shared) ? null : await sync(shared, await hashOf(key), part)) ?? { refused: true })
+      (admins.has(shared) ? null : await store.sync(shared, await hashOf(key), part)) ?? { refused: true })
   ])
-  return answer(200, { ...mine, shares: others })
+  // Someone used the id of this vault for a shared note before it was theirs
+  if (!mine) {
+    return answer(403)
+  }
+  return answer(200, { ...mine, shares: others, ...(isAdmin ? { admin: true } : {}) })
 }

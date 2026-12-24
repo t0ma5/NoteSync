@@ -9,11 +9,29 @@ export function createTables(sql) {
   sql.exec('INSERT OR IGNORE INTO vault (id, epoch, seq) VALUES (1, ?, 0)', crypto.randomUUID())
 }
 
-// The first one who uses a shared vault sets its token
-export function isAllowed(sql, tokenHash) {
+// A vault is either a person's own or a shared one, from its first use on. So nobody can open the vault of a person as a
+// shared note. The first one who uses a shared vault sets its token.
+export const OWN = 'own'
+export function isAllowed(sql, access) {
   sql.exec('CREATE TABLE IF NOT EXISTS access (id INTEGER PRIMARY KEY CHECK (id = 1), token_hash TEXT NOT NULL)')
-  sql.exec('INSERT OR IGNORE INTO access (id, token_hash) VALUES (1, ?)', tokenHash)
-  return sql.exec('SELECT token_hash FROM access').toArray()[0].token_hash === tokenHash
+  sql.exec('INSERT OR IGNORE INTO access (id, token_hash) VALUES (1, ?)', access)
+  return sql.exec('SELECT token_hash FROM access').toArray()[0].token_hash === access
+}
+
+// The people an admin added: vault id and hash of the token
+export function readPeople(sql) {
+  sql.exec('CREATE TABLE IF NOT EXISTS people (vault TEXT PRIMARY KEY, token_hash TEXT NOT NULL)')
+  return sql.exec('SELECT vault, token_hash FROM people').toArray().map(({ vault, token_hash }) => [vault, token_hash])
+}
+
+export function changePeople(sql, { add, remove }) {
+  readPeople(sql)
+  for (const { vault, tokenHash } of add) {
+    sql.exec('INSERT OR REPLACE INTO people (vault, token_hash) VALUES (?, ?)', vault, tokenHash)
+  }
+  for (const vault of remove) {
+    sql.exec('DELETE FROM people WHERE vault = ?', vault)
+  }
 }
 
 // Runs without a pause, so two devices can never mix. The changes are read before the push is stored: they then hold

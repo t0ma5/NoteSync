@@ -26,8 +26,9 @@ private val STAMP = Regex("[0-9a-z]{21}")
 
 fun needsPassword(text: String) = text.startsWith(TOMATO_PREFIX)
 
+// Without the people: their keys open all their notes, and a backup is a readable file
 fun makeBackup(notes: Notes): String = JsonObject(
-    mapOf("format" to JsonPrimitive(FORMAT), "version" to JsonPrimitive(1), "records" to JsonArray(notes.allEntries().map { JsonObject(it.record.toJson() + it.space?.let { space -> mapOf("space" to JsonPrimitive(space)) }.orEmpty()) }))
+    mapOf("format" to JsonPrimitive(FORMAT), "version" to JsonPrimitive(1), "records" to JsonArray(notes.allEntries().filter { it.record.kind != "person" }.map { JsonObject(it.record.toJson() + it.space?.let { space -> mapOf("space" to JsonPrimitive(space)) }.orEmpty()) }))
 ).toString()
 
 // Tomato Notes: salt (16) | iv (12) | AES-256-GCM, key from PBKDF2-HMAC-SHA256. Slow on purpose. Null for a wrong password.

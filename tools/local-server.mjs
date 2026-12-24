@@ -14,10 +14,10 @@ if (process.env.MINIFLARE_WORKERD_PATH && !existsSync(process.env.MINIFLARE_WORK
   throw new Error(`Not found: ${process.env.MINIFLARE_WORKERD_PATH}. See README.md, "Runtime check".`)
 }
 
-// people: the keys of those who may sync. folder: where it keeps its databases. port: 0 = any free one, a fixed one may belong to another project.
-export async function startServer(people, folder, port = 0) {
+// admins: the keys of those who may sync and add others. folder: where it keeps its databases. port: 0 = any free one, a fixed one may belong to another project.
+export async function startServer(admins, folder, port = 0) {
   const vaults = {}
-  for (const { vault, token } of people) {
+  for (const { vault, token } of admins) {
     vaults[vault] = toHex(await sha256(new TextEncoder().encode(token)))
   }
   const runtime = new Miniflare(convertV4MiniflareOptions({
@@ -30,7 +30,7 @@ export async function startServer(people, folder, port = 0) {
     port,
     durableObjects: { VAULT: { className: 'Vault', useSQLite: true } },
     resourcePersistencePath: folder,
-    bindings: { VAULTS: JSON.stringify(vaults) }
+    bindings: { ADMINS: JSON.stringify(vaults) }
   }))
   await runtime.ready
   return runtime

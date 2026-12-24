@@ -76,6 +76,8 @@ fun ListScreen(
     syncState: String?,
     onSync: () -> Unit,
     onAddShared: () -> Unit,
+    // Null for everyone but the admin
+    onPeople: (() -> Unit)?,
     light: Boolean,
     onLight: (Boolean) -> Unit,
     onOpen: (id: String, isNew: Boolean) -> Unit,
@@ -133,10 +135,11 @@ fun ListScreen(
                     if (inBin) {
                         listOf(Choice(R.string.empty_bin) { toDelete = notes.bin().map { it.id } })
                     } else {
-                        listOf(
+                        listOfNotNull(
                             Choice(R.string.bin) { inBin = true },
                             Choice(R.string.sync, action = onSync),
                             Choice(R.string.add_shared, action = onAddShared),
+                            onPeople?.let { Choice(R.string.people, action = it) },
                             Choice(R.string.import_backup, divider = true, action = files.open),
                             Choice(R.string.save_backup, action = files.save),
                             Choice(R.string.light_theme, light, divider = true) { onLight(!light) },
@@ -224,7 +227,7 @@ private fun Empty(text: String, onNew: (() -> Unit)?, onImport: () -> Unit) {
 }
 
 // Without a title the first words of the note stand in
-private fun nameOf(notes: Notes, note: Record): String = note.text("title")
+fun nameOf(notes: Notes, note: Record): String = note.text("title")
     .ifEmpty { note.text("body").trim().lineSequence().first().replace(LineStart, "").take(80) }
     .ifEmpty { notes.rows(note.id).firstOrNull()?.text("text").orEmpty() }
 

@@ -2,6 +2,7 @@ package tomato.notes.sync
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -16,6 +17,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -28,11 +31,18 @@ import tomato.notes.sync.data.Sync
 import tomato.notes.sync.data.SyncStatus
 import tomato.notes.sync.ui.NotesScreens
 import tomato.notes.sync.ui.NotesTheme
+import tomato.notes.sync.widget.showWidgets
 
+const val OPEN_NOTE = "note"
 private const val SYNC_EVERY = 60_000L
+private const val WIDGET_DELAY = 300L
 
 class NotesApp : Application(), LinkStore {
-    private val scope = MainScope()
+    val scope = MainScope()
+
+    // Done once the notes are read
+    private val ready = CompletableDeferred<Unit>()
+    private var widgetUpdate: Job? = null
 
     // Null until everything is read, a moment after the start
     var notes by mutableStateOf<Notes?>(null)
@@ -59,11 +69,14 @@ class NotesApp : Application(), LinkStore {
         get() = settings.getStringSet("joined", null)
         set(value) = settings.edit().putStringSet("joined", value).apply()
     override var status: SyncStatus
-        get() = SyncStatus(settings.getLong("syncTime", 0).takeIf { it > 0 }, Problem.entries.find { it.name == settings.getString("syncProblem", null) })
-        set(value) = settings.edit().putLong("syncTime", value.time ?: 0).putString("syncProblem", value.problem?.name).apply()
+        get() = SyncStatus(settings.getLong("syncTime", 0).takeIf { it > 0 }, Problem.entries.find { it.name == settings.getString("syncProblem", null) }, settings.getBoolean("admin", false))
+        set(value) = settings.edit().putLong("syncTime", value.time ?: 0).putString("syncProblem", value.problem?.name).putBoolean("admin", value.admin).apply()
 
-    fun syncNow() {
-        scope.launch { sync?.sync() }
+    fun syncNow(): Job = scope.launch { sync?.sync() }
+
+    suspend fun waitForNotes(): Notes {
+        ready.await()
+        return notes!!
     }
 
     override fun onCreate() {
@@ -76,21 +89,41 @@ class NotesApp : Application(), LinkStore {
             scope.launch {
                 val loaded = Notes(entries, Clock(device), database, syncState)
                 sync = Sync(loaded, this@NotesApp, scope)
+                loaded.onSaved = {
+                    // Several changes in a row are shown at once
+                    widgetUpdate?.cancel()
+                    widgetUpdate = scope.launch {
+                        delay(WIDGET_DELAY)
+                        showWidgets(this@NotesApp, loaded)
+                    }
+                }
                 notes = loaded
+                ready.complete(Unit)
             }
         }
     }
 }
 
 class MainActivity : ComponentActivity() {
+    // A note that a widget wants to be opened
+    private var toOpen by mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        toOpen = intent.getStringExtra(OPEN_NOTE)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as NotesApp
         setBars(app.light)
+        if (savedInstanceState == null) {
+            toOpen = intent.getStringExtra(OPEN_NOTE)
+        }
         setContent {
             LaunchedEffect(app.light) { setBars(app.light) }
             NotesTheme(app.light) {
-                NotesScreens(app.notes, app.sync, app.light) { app.light = it }
+                NotesScreens(app.notes, app.sync, toOpen, { toOpen = null }, app.light) { app.light = it }
             }
         }
         lifecycleScope.launch {

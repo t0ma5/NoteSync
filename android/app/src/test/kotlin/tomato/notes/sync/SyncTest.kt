@@ -64,6 +64,7 @@ private class FakeServer : Transport {
 
     private val vaults = mutableMapOf<String, Vault>()
     val refused = mutableSetOf<String>()
+    val people = mutableSetOf<String>()
     var requests = 0
     var failure: IOException? = null
     var loseAnswers = 0
@@ -75,11 +76,18 @@ private class FakeServer : Transport {
         failure?.let { throw it }
         requests++
         val request = Json.parseToJsonElement(body).jsonObject
+        val isAdmin = keys.vault == ADMIN
+        request["people"]?.jsonObject?.let { change ->
+            if (!isAdmin) throw RefusedException()
+            people += change.getValue("add").jsonArray.map { it.jsonObject.getValue("vault").jsonPrimitive.content }
+            people -= change.getValue("remove").jsonArray.map { it.jsonPrimitive.content }.toSet()
+            return """{"people":true}"""
+        }
         val shares = request["shares"]?.jsonArray.orEmpty().map { it.jsonObject }.map { share ->
             val vault = share.getValue("vault").jsonPrimitive.content
             if (vault in refused) JsonObject(mapOf("refused" to JsonPrimitive(true))) else answer(vault, share)
         }
-        val answer = JsonObject(answer(keys.vault, request) + ("shares" to JsonArray(shares))).toString()
+        val answer = JsonObject(answer(keys.vault, request) + mapOf("shares" to JsonArray(shares), "admin" to JsonPrimitive(isAdmin))).toString()
         if (loseAnswers > 0) {
             loseAnswers--
             throw IOException("connection lost")
@@ -126,6 +134,7 @@ private class FakeServer : Transport {
 
     private companion object {
         const val PAGE = 500
+        val ADMIN = Keys(ByteArray(32) { it.toByte() }).vault
     }
 }
 
@@ -271,7 +280,7 @@ class SyncTest {
         server.failure = IOException("offline")
         phone.addText("written offline")
         phone.sync.sync()
-        assertEquals(SyncStatus(time, Problem.OFFLINE), phone.sync.status)
+        assertEquals(SyncStatus(time, Problem.OFFLINE, admin = true), phone.sync.status)
         assertEquals(phone.sync.status, phone.link.status)
         server.failure = RefusedException()
         phone.sync.sync()
@@ -445,6 +454,39 @@ class SyncTest {
         assertEquals(Joined.ADDED, phone.sync.join(code))
         syncGroup()
         assertEquals(listOf("Milk"), pc.notes.rows(id).map { it.text("text") })
+    }
+
+    @Test
+    fun `only the admin adds and removes people`() = runBlocking {
+        share()
+        assertTrue(pc.sync.status.admin && !friend.sync.status.admin)
+        val anna = phone.sync.addPerson("Anna")!!
+        syncGroup()
+        assertEquals(listOf("Anna"), pc.notes.people().map { it.text("name") })
+        val code = readCode(PAIRING, pc.sync.personCode(anna)!!)!!
+        assertEquals(setOf(Keys(code.vaultKey).vault), server.people)
+        assertFalse("Anna" in makeBackup(pc.notes))
+        assertNull(friend.sync.addPerson("Eve"))
+        assertTrue(friend.notes.people().isEmpty())
+        server.failure = IOException("offline")
+        assertFalse(pc.sync.removePerson(anna))
+        assertEquals(1, pc.notes.people().size)
+        server.failure = null
+        assertTrue(pc.sync.removePerson(anna))
+        assertTrue(server.people.isEmpty() && pc.notes.people().isEmpty())
+    }
+
+    @Test
+    fun `what points to a note follows it when it is shared`() = runBlocking {
+        connect()
+        val id = pc.addText("a")
+        syncAll()
+        val shared = pc.notes.shareNote(id)
+        syncAll()
+        assertEquals(shared, phone.notes.current(id))
+        assertEquals(shared, phone.notes.current(shared))
+        phone.notes.delete(listOf(shared))
+        assertNull(phone.notes.current(id))
     }
 
     @Test
