@@ -18,6 +18,26 @@ Notes and checklists that sync, encrypted, between an Android app and a browser 
 `brave://extensions` → Developer mode → Load unpacked → the `extension` folder. After changing a file, reload it there.
 Notes stay in the browser until sync is set up, so removing the extension deletes them: save a backup first.
 
+## How the server works
+
+```
+Android app ─┐                               ┌─ one object per person (their encrypted notes)
+             ├─ HTTPS ─ Cloudflare Worker ───┼─ one object per shared note
+Extension  ──┘                               └─ one object with the list of people
+```
+
+- **Worker** (`worker/src/handler.js`): checks every request before anything is read or stored. Strangers are refused.
+- **Storage** (`worker/src/store.js`): Durable Objects, each with a SQLite database of its own. No D1, KV or R2. A record
+  is a number, an id and encrypted data; the server can't read the notes, because the key is only in the pairing code.
+- **Syncing**: a device sends its changes and gets what is new since its last visit, all in one request. It does so when
+  it is opened, 2 seconds after a change, and every minute while it is on screen. Merging happens on the devices, so they
+  work without the server too.
+- **Cost**: fits the free plan. A sync is one Worker request plus one for each object it needs.
+- **Firewall**: a rule on the domain should block every path that doesn't start with `/v1/`. Scanners then don't use up
+  Worker requests: `(http.host eq "<address>" and not starts_with(http.request.uri.path, "/v1/"))` → Block.
+
+The exact format is in `docs/FORMAT.md`.
+
 ## Deploy the server
 
 1. `node tools/new-vault.mjs https://<address>` makes the pairing code of the admin, and the secret that tells the
