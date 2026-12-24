@@ -2,6 +2,7 @@ package tomato.notes.sync
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.view.inspector.WindowInspector
 import androidx.activity.compose.setContent
 import androidx.compose.material3.SnackbarHostState
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import java.io.File
+import java.time.Duration
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
@@ -31,6 +33,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import tomato.notes.sync.data.CHECKLIST
@@ -181,7 +184,11 @@ class ScreensTest {
                 }
             }
         }
-        rule.mainClock.advanceTimeBy(1_000)
+        // Gives the new window its size
+        repeat(5) {
+            rule.mainClock.advanceTimeBy(100)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        }
         rule.onNodeWithText("SCAN").assertIsDisplayed()
         rule.onNodeWithContentDescription("Pairing code").assertIsDisplayed()
         picture("sync-connect", wait = false)
