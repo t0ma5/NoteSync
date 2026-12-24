@@ -3,7 +3,9 @@ import nodeCrypto from 'node:crypto'
 import { test } from 'node:test'
 import { importBackup, makeBackup, needsPassword, openTomatoBackup } from '../extension/src/backup.js'
 import { parseMarkdown } from '../extension/src/markdown.js'
+import { clipToNote } from '../extension/src/clip.js'
 import { mergeCopies } from '../extension/shared/engine.js'
+import { keepVersion, PAUSE, readContents } from '../extension/shared/versions.js'
 import { compareOrder, getField, withFields } from '../extension/shared/records.js'
 import { contents, makeDevice, makeServer } from './helpers.js'
 
@@ -135,6 +137,57 @@ test('deleting takes the rows along, and nothing deleted can be changed again', 
   await device.updateAll([row.id, note.id, 'missing', kept.id], { text: 'z' })
   assert.deepEqual([row, note].map(({ id }) => Object.keys(device.state.entries[id].record.f)), [['gone'], ['gone']])
   assert.equal(getField(device.get(kept.id), 'text'), 'z')
+})
+
+test('older versions: one for each round of editing, and before a big loss', () => {
+  const text = body => ({ title: 't', body })
+  const start = 10 * PAUSE
+  let kept = keepVersion(undefined, text('one'), text('one t'), start)
+  kept = keepVersion(kept, text('one t'), text('one two'), start + 1000)
+  assert.deepEqual(kept, { edited: start + 1000, list: [{ until: start, ...text('one') }] })
+  // Much at once is gone: kept although the pause was short
+  const long = 'x'.repeat(200)
+  kept = keepVersion(kept, text(long), text(''), start + 2000)
+  assert.deepEqual(kept.list.map(version => version.body), [long, 'one'])
+  // Something empty, or the same again, is not worth keeping
+  assert.equal(keepVersion(kept, { title: '', body: '' }, text('a'), start + 5 * PAUSE).list.length, 2)
+  assert.equal(keepVersion(kept, text(long), text('a'), start + 5 * PAUSE).list.length, 2)
+  // Not without end
+  for (let i = 1; i < 50; i++) {
+    kept = keepVersion(kept, text(`${i}`), text(`${i + 1}`), start + 5 * i * PAUSE)
+  }
+  assert.equal(kept.list.length, 20)
+  const huge = keepVersion(kept, text('y'.repeat(399_990)), text('z'), start + 900 * PAUSE)
+  assert.ok(huge.list.length < 20 && huge.list[0].body.length === 399_990)
+})
+
+test('an older version of a list is put back, also of a shared one', async () => {
+  const server = await makeServer()
+  const [pc, phone] = [makeDevice(server), makeDevice(server)]
+  const { id } = await pc.addNote('checklist', { title: 'Shopping' })
+  for (const [text, order] of [['Milk', 'a'], ['Bread', 'b']]) {
+    await pc.create('item', { note: id, text, done: text === 'Milk', order })
+  }
+  const shared = await pc.shareNote(id)
+  const old = readContents(pc).get(shared)
+  assert.deepEqual(old, { title: 'Shopping', rows: [{ text: 'Milk', done: true }, { text: 'Bread', done: false }] })
+  await pc.updateAll(pc.records('item').map(item => item.id), { gone: true })
+  await pc.update(shared, { title: 'Oops', remind: 5 })
+  await pc.sync()
+  await pc.restore(shared, { until: 1, ...old })
+  await pc.sync()
+  await phone.sync()
+  assert.deepEqual(readContents(phone).get(shared), old)
+  // A reminder is the person's own, like the pin
+  assert.equal(getField(phone.get(shared), 'remind'), 5)
+  assert.equal(phone.state.entries[shared].record.f.remind, undefined)
+})
+
+test('what a right click saves', () => {
+  const page = { title: ' A page ', url: 'https://a.fi/x' }
+  assert.deepEqual(clipToNote({ selection: 'one\r\ntwo ', page }), { title: 'A page', body: 'one\ntwo\n\nhttps://a.fi/x' })
+  assert.deepEqual(clipToNote({ link: 'https://b.fi/', page }), { title: 'A page', body: 'https://b.fi/' })
+  assert.deepEqual(clipToNote({ link: 'javascript:alert(1)', page: {} }), { title: '', body: '' })
 })
 
 test('Markdown', () => {

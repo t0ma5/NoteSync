@@ -14,7 +14,7 @@ const MAX_PUSH_CHARS = 1_500_000
 const MAX_RECORD_CHARS = 1_500_000
 const MAX_ROUNDS = 200
 const MAX_SHARES = 40
-const OWN_FIELDS = ['pinned', 'order', 'tags', 'trashed', 'readOnly']
+const OWN_FIELDS = ['pinned', 'order', 'tags', 'trashed', 'readOnly', 'remind']
 
 export const emptyState = () => ({ epoch: null, cursor: 0, shares: {}, entries: {} })
 
@@ -105,6 +105,30 @@ export class Engine {
     this.#add(record, kind === 'item' ? this.state.entries[values.note]?.space : undefined)
     await this.save([record.id])
     return record
+  }
+
+  // A new note, above all others
+  addNote(type, values = {}) {
+    const orders = this.records('note').map(note => getField(note, 'order') ?? '').filter(Boolean).sort()
+    return this.create('note', {
+      type, title: '', ...(type === 'text' ? { body: '' } : {}), tags: [], pinned: false, order: orderBetween('', orders[0] ?? null), created: Date.now(), trashed: 0, ...values
+    })
+  }
+
+  // Puts an older version in the place of what is there now, see versions.js
+  async restore(id, { title, body, rows }) {
+    const changed = this.#change(id, { title, ...(rows ? {} : { body }) })
+    if (rows) {
+      changed.push(...this.records('item').filter(item => getField(item, 'note') === id).flatMap(item => this.#change(item.id, { gone: true })))
+      let order = ''
+      for (const row of rows) {
+        order = orderBetween(order, null)
+        const record = withFields({ id: newId(), kind: 'item', f: {} }, { note: id, ...row, order, created: Date.now() }, this.clock)
+        this.#add(record, this.state.entries[id].space)
+        changed.push(record.id)
+      }
+    }
+    await this.save(changed)
   }
 
   #add(record, space) {

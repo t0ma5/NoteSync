@@ -50,7 +50,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import tomato.notes.sync.Incoming
+import tomato.notes.sync.NotesApp
 import tomato.notes.sync.R
+import tomato.notes.sync.canSaveToDownloads
 import tomato.notes.sync.data.Notes
 import tomato.notes.sync.data.Sync
 import tomato.notes.sync.data.importBackup
@@ -78,7 +81,17 @@ class Messages(private val scope: CoroutineScope, private val host: SnackbarHost
 }
 
 @Composable
-fun NotesScreens(notes: Notes?, sync: Sync?, toOpen: String?, onOpened: () -> Unit, light: Boolean, onLight: (Boolean) -> Unit) {
+fun NotesScreens(
+    notes: Notes?,
+    sync: Sync?,
+    toOpen: String?,
+    onOpened: () -> Unit,
+    light: Boolean,
+    now: Long = System.currentTimeMillis(),
+    incoming: Incoming? = null,
+    onIncoming: () -> Unit = {},
+    onLight: (Boolean) -> Unit,
+) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var isNew by rememberSaveable { mutableStateOf(false) }
     var showSync by rememberSaveable { mutableStateOf(false) }
@@ -112,7 +125,7 @@ fun NotesScreens(notes: Notes?, sync: Sync?, toOpen: String?, onOpened: () -> Un
             val note = openId?.let(notes::get)?.takeIf { it.number("trashed") == 0L }
             if (note == null) {
                 val files = rememberBackupFiles(notes, messages)
-                ListScreen(notes, listState, messages, files, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, light, onLight) { id, new ->
+                ListScreen(notes, listState, messages, files, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, now, light, onLight) { id, new ->
                     openId = id
                     isNew = new
                 }
@@ -140,12 +153,23 @@ fun NotesScreens(notes: Notes?, sync: Sync?, toOpen: String?, onOpened: () -> Un
                 }
                 ShareBox(notes, sync, id, messages, setUp, shared) { shareId = null }
             }
+            if (incoming != null) {
+                val added = stringResource(R.string.text_added)
+                IncomingBox(notes, incoming, onIncoming) { id ->
+                    finishNote.value()
+                    openId = notes.addText(id, incoming.title, incoming.text)
+                    isNew = false
+                    onIncoming()
+                    messages.show(added)
+                }
+            }
             SnackbarHost(host, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)))
         }
     }
 }
 
-class BackupFiles(val open: () -> Unit, val save: () -> Unit)
+// weekly: null = this phone can't
+class BackupFiles(val open: () -> Unit, val save: () -> Unit, val weekly: Boolean?, val onWeekly: () -> Unit)
 
 private suspend fun Context.read(uri: Uri): String? = withContext(Dispatchers.IO) {
     try {
@@ -212,8 +236,13 @@ private fun rememberBackupFiles(notes: Notes, messages: Messages): BackupFiles {
             }
         }
     }
+    val app = context.applicationContext as NotesApp
+    val onWeekly = {
+        app.weeklyBackup = !app.weeklyBackup
+        messages.show(resources.getString(if (app.weeklyBackup) R.string.weekly_on else R.string.weekly_off))
+    }
     // Any type: file managers often don't know what a .json is
-    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("tomato-notes-${LocalDate.now()}.json") })
+    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("tomato-notes-${LocalDate.now()}.json") }, app.weeklyBackup.takeIf { canSaveToDownloads }, onWeekly)
 }
 
 @Composable

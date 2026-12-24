@@ -83,6 +83,8 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, f
     // Tags are read when the field is left, so a half-typed one doesn't become a tag
     var newTags by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var askDeleteDone by remember { mutableStateOf(false) }
+    var showRemind by rememberSaveable { mutableStateOf(false) }
+    var showVersions by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val reorder = rememberReorder(listState)
     val titleFocus = remember { FocusRequester() }
@@ -138,7 +140,7 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, f
                 stringResource(if (pinned) R.string.unpin else R.string.pin),
                 { notes.update(id, "pinned" to !pinned) },
             )
-            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, share, close)
+            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, share, { showRemind = true }, { showVersions = true }, close)
         }
         LazyColumn(
             Modifier.page().weight(1f),
@@ -199,6 +201,12 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, f
         }
     }
 
+    if (showRemind) {
+        RemindBox(notes, note, messages) { showRemind = false }
+    }
+    if (showVersions) {
+        VersionsBox(notes, id, messages) { showVersions = false }
+    }
     if (askDeleteDone) {
         DeleteQuestion(R.plurals.delete_rows, done.size, { askDeleteDone = false }) {
             notes.update(done.map { it.id }, "gone" to true)
@@ -208,7 +216,18 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, f
 }
 
 @Composable
-private fun NoteMenu(notes: Notes, id: String, readOnly: Boolean, done: List<Record>, messages: Messages, onDeleteDone: () -> Unit, onShare: () -> Unit, onClose: () -> Unit) {
+private fun NoteMenu(
+    notes: Notes,
+    id: String,
+    readOnly: Boolean,
+    done: List<Record>,
+    messages: Messages,
+    onDeleteDone: () -> Unit,
+    onShare: () -> Unit,
+    onRemind: () -> Unit,
+    onVersions: () -> Unit,
+    onClose: () -> Unit,
+) {
     val resources = LocalResources.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -221,6 +240,8 @@ private fun NoteMenu(notes: Notes, id: String, readOnly: Boolean, done: List<Rec
                 }
             },
             Choice(R.string.share, action = onShare),
+            Choice(R.string.remind_me, true.takeIf { (notes.get(id)?.number("remind") ?: 0) > 0 }, action = onRemind),
+            Choice(R.string.older_versions, action = onVersions).takeIf { !readOnly },
             Choice(R.string.read_only, readOnly) { notes.update(id, "readOnly" to !readOnly) },
             Choice(R.string.uncheck_all, divider = true) { notes.update(done.map { it.id }, "done" to false) }.takeIf { done.isNotEmpty() && !readOnly },
             Choice(R.string.delete_done, action = onDeleteDone).takeIf { done.isNotEmpty() && !readOnly },

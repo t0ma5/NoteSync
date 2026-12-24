@@ -1,5 +1,6 @@
 package tomato.notes.sync
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.MainScope
@@ -238,6 +240,84 @@ class ScreensTest {
         picture("shared")
         assertEquals(6, notes.list().size)
         rule.waitUntil(5_000) { Database(app).use { it.load() }.toSet() == notes.allEntries().toSet() }
+    }
+
+    private fun openMenu(name: String) {
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText(name).performClick()
+    }
+
+    @Test
+    fun `a reminder stays on top until it is done`() {
+        fill()
+        rule.onNodeWithText("Work").performClick()
+        openMenu("Remind me")
+        rule.onNodeWithText("TOMORROW MORNING").assertIsDisplayed()
+        picture("remind")
+        rule.onNodeWithText("TOMORROW MORNING").performClick()
+        val work = notes.list().first { it.text("title") == "Work" }.id
+        assertTrue(notes.get(work)!!.number("remind") > System.currentTimeMillis())
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("REMINDER ·", substring = true).assertDoesNotExist()
+        rule.runOnIdle { notes.update(work, "remind" to 1_700_000_000_000) }
+        rule.onNodeWithText("REMINDER ·", substring = true).assertIsDisplayed()
+        picture("reminder")
+        rule.onNodeWithText("DONE").performClick()
+        rule.onNodeWithText("REMINDER ·", substring = true).assertDoesNotExist()
+        assertEquals(0, notes.get(work)!!.number("remind"))
+    }
+
+    @Test
+    fun `an older version is restored`() {
+        fill()
+        val trip = notes.list().first { it.text("title") == "Trip to Tampere" }
+        rule.runOnIdle { notes.update(trip.id, "body" to "gone") }
+        rule.onNodeWithText("Trip to Tampere").performClick()
+        openMenu("Older versions")
+        rule.onNodeWithText("Until", substring = true).assertIsDisplayed()
+        picture("versions")
+        rule.onNodeWithText("Until", substring = true).performClick()
+        rule.onNodeWithText("RESTORE").performClick()
+        rule.waitForIdle()
+        assertEquals(trip.text("body"), notes.get(trip.id)!!.text("body"))
+    }
+
+    @Test
+    fun `text shared by another app`() {
+        fill()
+        fun send(text: String) = rule.runOnUiThread {
+            val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "A page").putExtra(Intent.EXTRA_TEXT, text)
+            InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, intent)
+        }
+        send("https://example.com/new")
+        rule.onNodeWithText("Add to").assertIsDisplayed()
+        picture("incoming")
+        rule.onNodeWithText("+ New note").performClick()
+        rule.waitForIdle()
+        assertEquals("https://example.com/new", notes.list().first { it.text("title") == "A page" }.text("body"))
+        // With that note open, into a list
+        send("Oranges\nApples")
+        rule.onAllNodesWithText("Shopping").onLast().performClick()
+        rule.onNodeWithText("Apples").assertIsDisplayed()
+        assertEquals(null, app.incoming)
+    }
+
+    @Test
+    fun `the weekly backup is saved once`() {
+        fill()
+        app.getSharedPreferences("settings", 0).edit().remove("lastBackup").commit()
+        fun saved() = shadowOf(app.contentResolver).insertStatements.map { it.contentValues }
+        val before = saved().size
+        rule.runOnUiThread { app.scope.launch { app.tick() } }
+        rule.waitUntil(5_000) { app.getSharedPreferences("settings", 0).getLong("lastBackup", 0) > 0 }
+        val file = saved().last()
+        assertEquals("Download/Tomato Notes", file.getAsString("relative_path"))
+        assertTrue(file.getAsString("_display_name").startsWith("tomato-notes-"))
+        rule.runOnUiThread { app.scope.launch { app.tick() } }
+        rule.waitForIdle()
+        assertEquals(before + 1, saved().size)
+        openMenu("Weekly backup  •")
+        assertEquals(false, app.weeklyBackup)
     }
 
     @Test

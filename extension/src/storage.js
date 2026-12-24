@@ -2,6 +2,7 @@
 // what belongs to the sync (seq, base, dirty = false, the cursor) is written by the background script alone.
 import { Engine, mergeCopies } from '../shared/engine.js'
 import { Clock, newDeviceId, sameRecord } from '../shared/records.js'
+import { keepVersion, readContents, sameWords } from '../shared/versions.js'
 
 const done = request => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result)
@@ -59,6 +60,8 @@ export async function openNotes(onChange, { isBackground = false } = {}) {
   engine.channel = channel
   // The body of each note as it was last read from or written to the database here
   const seen = new Map()
+  // The words of all notes after the last save or load here
+  let contents = new Map()
 
   // Merges with what is stored, in one step, so a window with an older copy can't undo what was saved elsewhere
   async function save(ids, removed = []) {
@@ -66,8 +69,11 @@ export async function openNotes(onChange, { isBackground = false } = {}) {
       // Before anything else: the toolbar window can be gone a moment later. The background script waits a little.
       tellBackground('changed')
     }
+    const before = contents
+    contents = readContents(engine)
     const transaction = db.transaction(['entries', 'meta'], 'readwrite')
     const store = transaction.objectStore('entries')
+    keepVersions(transaction.objectStore('meta'), before, contents)
     const put = (id, entry) => {
       engine.state.entries[id] = entry
       seen.set(id, entry.record.f.body)
@@ -102,6 +108,19 @@ export async function openNotes(onChange, { isBackground = false } = {}) {
     channel.postMessage('changed')
   }
 
+  function keepVersions(meta, before, after) {
+    for (const [id, old] of before) {
+      const now = after.get(id)
+      const key = `versions-${id}`
+      if (!now) {
+        meta.delete(key)
+      } else if (!sameWords(old, now)) {
+        const request = meta.get(key)
+        request.onsuccess = () => meta.put(keepVersion(request.result, old, now, Date.now()), key)
+      }
+    }
+  }
+
   async function load() {
     const transaction = db.transaction(['entries', 'meta'])
     const [ids, entries, sync] = await Promise.all([
@@ -122,6 +141,7 @@ export async function openNotes(onChange, { isBackground = false } = {}) {
       engine.state.entries[id] = { ...stored, record }
       seen.set(id, stored.record.f.body)
     })
+    contents = readContents(engine)
   }
 
   engine.load = load

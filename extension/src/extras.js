@@ -1,0 +1,134 @@
+// Reminders, older versions of a note, and the weekly backup
+import { getField } from '../shared/records.js'
+import { makeBackup } from './backup.js'
+import { h, showBox, showMessage } from './dom.js'
+import { getMeta, setMeta } from './storage.js'
+
+const DAY = 86400_000
+const BACKUP_EVERY = 7 * DAY
+
+export const showTime = time => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+const button = (text, onclick, extra = '') => h('button', { type: 'button', className: `text-button ${extra}`, onclick }, text)
+
+// Reminders. They show while the notes are open, not in the system.
+
+export const remindTime = note => getField(note, 'remind') ?? 0
+export const isDue = note => remindTime(note) > 0 && remindTime(note) <= Date.now()
+
+function at(days, hour) {
+  const time = new Date()
+  time.setDate(time.getDate() + days)
+  return time.setHours(hour, 0, 0, 0)
+}
+
+// The local time as the field wants it
+const fieldTime = time => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+
+export function askReminder(engine, id, onSet) {
+  const now = remindTime(engine.get(id))
+  const set = async time => {
+    close()
+    await onSet(time)
+    showMessage(time ? `Reminder: ${showTime(time)}` : 'Reminder removed')
+  }
+  const field = h('input', { type: 'datetime-local', 'aria-label': 'Date and time', value: fieldTime(now || at(1, 9)) })
+  const evening = at(0, 18)
+  const close = showBox(h('form', {
+    onsubmit: event => {
+      event.preventDefault()
+      const time = new Date(field.value).getTime()
+      if (time) {
+        set(time)
+      }
+    }
+  },
+  h('h2', {}, 'Remind me'),
+  h('p', {}, now ? `Set for ${showTime(now)}.` : 'It shows on top of your notes, the next time they are open after that.'),
+  h('div', { className: 'actions choices' },
+    evening > Date.now() && button('This evening', () => set(evening)),
+    button('Tomorrow morning', () => set(at(1, 9))),
+    button('In a week', () => set(at(7, 9)))),
+  field,
+  h('div', { className: 'actions' },
+    button('Cancel', () => close()),
+    now > 0 && button('Remove', () => set(0), 'danger'),
+    h('button', { className: 'text-button primary' }, 'Set'))))
+}
+
+// Older versions
+
+const textOf = ({ body, rows }) => body ?? rows.map(({ text, done, count }) => count === undefined ? `${done ? '[x]' : '[ ]'} ${text}` : `${text}: ${count}`).join('\n')
+
+export async function showVersions(engine, id, onRestored) {
+  const { list = [] } = await getMeta(`versions-${id}`) ?? {}
+  const showOne = version => {
+    const close = showBox(
+      h('h2', {}, `Until ${showTime(version.until)}`),
+      h('pre', { className: 'version', tabIndex: 0 }, [version.title, textOf(version)].filter(Boolean).join('\n\n')),
+      h('div', { className: 'actions' },
+        button('Back', () => showVersions(engine, id, onRestored)),
+        button('Restore', async () => {
+          close()
+          // Makes the storage keep what is there now, so this can be undone the same way
+          await setMeta(`versions-${id}`, { edited: 0, list })
+          await engine.restore(id, version)
+          onRestored()
+          showMessage('Restored')
+        }, 'primary')))
+  }
+  const close = showBox(
+    h('h2', {}, 'Older versions'),
+    h('p', {}, list.length > 0 ? 'What this note was before it was changed in this browser, or by a sync.' : 'None yet. A version is kept when you change a note again after a while, or delete a lot at once.'),
+    h('ul', { className: 'versions' }, ...list.map(version => h('li', {}, h('button', { type: 'button', onclick: () => showOne(version) },
+      h('span', {}, `Until ${showTime(version.until)}`),
+      h('span', { className: 'first' }, textOf(version).trim().split('\n')[0] || version.title))))),
+    h('div', { className: 'actions' }, button('Close', () => close(), 'primary')))
+}
+
+// Backup, once a week, into the folder for downloads
+
+const fileName = () => `tomato-notes-${new Date().toLocaleDateString('sv')}.json`
+
+export function saveBackup(engine) {
+  const url = backupUrl(engine)
+  h('a', { href: url, download: fileName() }).click()
+}
+
+function backupUrl(engine) {
+  const url = URL.createObjectURL(new Blob([makeBackup(engine)], { type: 'application/json' }))
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  return url
+}
+
+export const isBackupOn = async () => await getMeta('noBackup') !== true
+export const setBackupOn = on => setMeta('noBackup', on ? undefined : true)
+
+export async function backupIfDue(engine) {
+  const downloads = globalThis.chrome?.downloads
+  const last = await getMeta('lastBackup') ?? 0
+  if (!downloads || !await isBackupOn() || Date.now() - last < BACKUP_EVERY || engine.records('note').length === 0) {
+    return
+  }
+  // Counts only once the file is complete: this window can close before that
+  const done = new Promise(resolve => {
+    downloads.onChanged.addListener(function changed({ id, state }) {
+      if (state && state.current !== 'in_progress') {
+        started.then(mine => {
+          if (mine === id) {
+            downloads.onChanged.removeListener(changed)
+            resolve(state.current === 'complete')
+          }
+        })
+      }
+    })
+  })
+  const started = downloads.download({ url: backupUrl(engine), filename: `Tomato Notes/${fileName()}`, conflictAction: 'overwrite', saveAs: false })
+  try {
+    await started
+    if (await done) {
+      await setMeta('lastBackup', Date.now())
+    }
+  } catch {
+    // Not allowed or no space. It tries again the next time.
+  }
+}

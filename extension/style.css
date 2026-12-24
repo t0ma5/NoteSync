@@ -232,6 +232,15 @@ header {
 .people { margin: 0 0 8px; padding: 0; list-style: none; }
 .people li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
 .people span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#question .choices { justify-content: flex-start; margin-bottom: 20px; }
+.versions { max-height: 50vh; margin: 0 0 20px; padding: 0; overflow: auto; list-style: none; }
+.versions li { border-top: 1px solid var(--line); }
+.versions button { display: grid; gap: 2px; width: 100%; padding: 10px 0; text-align: left; font-size: 13px; }
+.versions .first { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.version { max-height: 50vh; margin: 0 0 20px; padding: 12px; overflow: auto; border: 1px solid var(--line); font: inherit; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reminder { display: flex; align-items: center; gap: 12px; margin: 0 20px 12px; padding: 10px 12px; border: 1px solid var(--muted); }
+.reminder button:first-child { display: grid; flex: 1; gap: 2px; min-width: 0; text-align: left; }
+.reminder .caps { color: var(--muted); font-size: 10px; }
 #question .error { color: var(--danger); }
 
 #snackbar { position: fixed; inset: auto auto 20px 50%; translate: -50% 0; margin: 0; max-width: calc(100vw - 32px); padding: 0; border: 0; background: var(--text); color: var(--bg); font-size: 12px; }

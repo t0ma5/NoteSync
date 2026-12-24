@@ -1,5 +1,6 @@
 // The only part that talks to the server. The windows send it messages; it starts, syncs, and stops again by itself.
 import { deriveKeys, PAIRING, readCode } from '../shared/crypto.js'
+import { clipToNote } from './clip.js'
 import { getMeta, openNotes, setMeta } from './storage.js'
 
 const WAIT_AFTER_CHANGE = 2000
@@ -101,6 +102,44 @@ const link = code => inTurn(async () => {
   await setMeta('link', code === null ? undefined : { code, joined: engine.records('note').map(note => note.id) })
   await syncOnce()
   engine.channel.postMessage('status')
+})
+
+// Saving from any page with a right click
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    for (const [id, title, contexts] of [
+      ['selection', 'Save text to Notes', ['selection']],
+      ['link', 'Save link to Notes', ['link']],
+      ['page', 'Save page to Notes', ['page']]
+    ]) {
+      chrome.contextMenus.create({ id, title, contexts })
+    }
+  })
+})
+
+// The menu only gives the text without its line breaks. Some pages can't be asked, for example a PDF.
+async function readSelection({ selectionText, frameId }, tab) {
+  try {
+    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frameId ?? 0] }, func: () => getSelection().toString() })
+    return result?.trim() ? result : selectionText
+  } catch {
+    return selectionText
+  }
+}
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  const selection = info.menuItemId === 'selection' ? await readSelection(info, tab) : ''
+  const page = { title: tab?.title, url: info.pageUrl ?? tab?.url }
+  const saved = await inTurn(async () => {
+    const engine = await notes
+    await engine.load()
+    await engine.addNote('text', clipToNote({ selection, link: info.menuItemId === 'link' ? info.linkUrl : '', page }))
+  }).then(() => true, () => false)
+  await chrome.action.setBadgeBackgroundColor({ color: saved ? '#444444' : '#a03030' })
+  await chrome.action.setBadgeText({ text: saved ? '+1' : '!' })
+  setTimeout(() => chrome.action.setBadgeText({ text: '' }), 3000)
+  sync()
 })
 
 // What was still waiting when the browser was closed

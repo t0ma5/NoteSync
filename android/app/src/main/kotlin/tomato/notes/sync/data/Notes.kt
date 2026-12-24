@@ -23,7 +23,7 @@ private const val STAMP_TIME = 13
 // for themselves about the note, such as the pin.
 data class Entry(val record: Record, val seq: Long = 0, val dirty: Boolean = true, val base: Field? = null, val space: String? = null)
 
-private val OWN_FIELDS = setOf("pinned", "order", "tags", "trashed", "readOnly")
+private val OWN_FIELDS = setOf("pinned", "order", "tags", "trashed", "readOnly", "remind")
 
 // The same key gives the same id on every device, so joining twice is joining once
 private fun shareIdOf(key: ByteArray) = Keys(key).vault.take(20)
@@ -34,6 +34,10 @@ data class SyncState(val epoch: String? = null, val cursor: Long = 0, val shares
 interface Storage {
     // Both in one step: the cursor must never be ahead of what was stored
     fun save(entries: List<Entry>, sync: SyncState? = null, removed: List<String> = emptyList())
+
+    // Older versions of a note, see Versions.kt
+    fun readVersions(note: String): String? = null
+    fun writeVersions(note: String, value: String?) = Unit
 }
 
 // All notes, in memory. Changes show at once and are written away behind the scenes. Used on the main thread only.
@@ -48,6 +52,8 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
 
     // Runs after any change, also one that came from the server
     var onSaved: () -> Unit = {}
+    // Read when they are needed first
+    private val versions = mutableMapOf<String, Versions>()
     private val rowsByNote by derivedStateOf {
         records("item").sortedWith(byOrder).groupBy { it.text("note") }
     }
@@ -104,7 +110,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
 
     private fun put(changed: List<Entry>) {
         if (changed.isNotEmpty()) {
-            entries = entries + changed.associateBy { it.record.id }
+            keepingVersions(changed) { entries = entries + changed.associateBy { it.record.id } }
             save(changed)
             onChange()
         }
@@ -223,6 +229,78 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         return listOf(note.text("title"), content).filter { it.isNotEmpty() }.joinToString("\n\n")
     }
 
+    // Text from another app, into a note or a new one. Returns the id of the note.
+    fun addText(noteId: String?, title: String, text: String): String {
+        val note = noteId?.let(::get)
+        if (note == null) {
+            return addNote(TEXT, null).also { update(it, "title" to title.replace('\n', ' ').trim(), "body" to text.trim()) }
+        }
+        if (note.text("type") == TEXT) {
+            update(note.id, "body" to listOf(note.text("body").trimEnd(), text.trim()).filter { it.isNotEmpty() }.joinToString("\n\n"))
+        } else {
+            addRows(note.id, text)
+        }
+        return note.id
+    }
+
+    // Older versions
+
+    private fun contentOf(id: String): Content? {
+        val note = get(id) ?: return null
+        if (note.text("type") == TEXT) {
+            return Content(note.text("title"), note.text("body"))
+        }
+        val state = if (note.text("type") == COUNTER) "count" else "done"
+        return Content(note.text("title"), null, rows(id).map { Content.Row(it.text("text"), it.f[state]?.value ?: json(if (state == "count") 0 else false)) })
+    }
+
+    private fun versionsOf(id: String) = versions.getOrPut(id) { storage.readVersions(id)?.let(Versions::fromJson) ?: Versions() }
+
+    fun versions(id: String): List<Version> = versionsOf(id).list
+
+    private fun forgetVersions(id: String) {
+        versions.remove(id)
+        storage.writeVersions(id, null)
+    }
+
+    // Runs the change, and keeps what the notes in it were before
+    private fun keepingVersions(changed: Collection<Entry>, change: () -> Unit) {
+        val ids = changed.flatMap { listOfNotNull(entries[it.record.id]?.record, it.record) }.map { if (it.kind == "item") it.text("note") else it.id }.toSet()
+        val before = ids.mapNotNull { id -> contentOf(id)?.let { id to it } }
+        change()
+        for ((id, old) in before) {
+            val new = contentOf(id)
+            if (new == null) {
+                forgetVersions(id)
+            } else if (!new.sameWords(old)) {
+                val kept = versionsOf(id)
+                val now = kept.keep(old, new, System.currentTimeMillis())
+                versions[id] = now
+                if (now.list !== kept.list) {
+                    storage.writeVersions(id, now.toJson())
+                }
+            }
+        }
+    }
+
+    // What is there now becomes a version as well, so this can be undone the same way
+    fun restore(id: String, old: Content) {
+        versions[id] = versionsOf(id).copy(edited = 0)
+        val note = changed(id, mapOf("title" to old.title) + if (old.body != null) mapOf("body" to old.body) else emptyMap())
+        if (old.body != null) {
+            put(listOfNotNull(note))
+            return
+        }
+        val state = if (get(id)?.text("type") == COUNTER) "count" else "done"
+        var order = ""
+        val rows = old.rows.map { row ->
+            order = orderBetween(order, null)
+            val values = mapOf("note" to id, "text" to row.text, state to row.state, "order" to order, "created" to System.currentTimeMillis())
+            Entry(Record(newId(), "item").with(values, clock), space = entries[id]?.space)
+        }
+        put(listOfNotNull(note) + rows(id).mapNotNull { changed(it.id, mapOf("gone" to true)) } + rows)
+    }
+
     // Sharing. Whoever has the key of a shared note can read and change it.
 
     fun shareKey(id: String): ByteArray? = entries[entries[id]?.space]?.takeIf(::isActive)?.let { Base64.getUrlDecoder().decode(it.record.text("key")) }
@@ -284,6 +362,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
             entries = entries - removed
             syncState = syncState.copy(shares = shares)
             save(emptyList(), syncState, removed.toList())
+            removed.forEach(::forgetVersions)
         }
     }
 
@@ -326,7 +405,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
             changed[sent.id] = entry.copy(seq = seq, base = sent.f["body"], dirty = entry.record != sent)
         }
         setState(space, stateOf(space).copy(cursor = cursor))
-        entries = entries + changed
+        keepingVersions(changed.values) { entries = entries + changed }
         save(changed.values.toList(), syncState)
     }
 

@@ -20,14 +20,18 @@ import tomato.notes.sync.data.Block
 import tomato.notes.sync.data.CHECKLIST
 import tomato.notes.sync.data.COUNTER
 import tomato.notes.sync.data.Clock
+import tomato.notes.sync.data.Content
 import tomato.notes.sync.data.Entry
 import tomato.notes.sync.data.Inline
 import tomato.notes.sync.data.Item
 import tomato.notes.sync.data.Notes
+import tomato.notes.sync.data.PAUSE
 import tomato.notes.sync.data.Record
 import tomato.notes.sync.data.Storage
 import tomato.notes.sync.data.SyncState
 import tomato.notes.sync.data.TEXT
+import tomato.notes.sync.data.Version
+import tomato.notes.sync.data.Versions
 import tomato.notes.sync.data.importBackup
 import tomato.notes.sync.data.makeBackup
 import tomato.notes.sync.data.mergeRecords
@@ -49,6 +53,11 @@ const val TOMATO_BACKUP = """{"notes":[
 class Memory : Storage {
     val saved = mutableMapOf<String, Entry>()
     var sync: SyncState? = null
+    val versions = mutableMapOf<String, String>()
+    override fun readVersions(note: String) = versions[note]
+    override fun writeVersions(note: String, value: String?) {
+        if (value == null) versions.remove(note) else versions[note] = value
+    }
     override fun save(entries: List<Entry>, sync: SyncState?, removed: List<String>) {
         removed.forEach(saved::remove)
         entries.forEach { saved[it.record.id] = it }
@@ -69,6 +78,60 @@ class DataTest {
         }
         val json = vectors.getValue("recordJson").jsonPrimitive.content
         assertEquals(json, Record.fromJson(Json.parseToJsonElement(json)).toJson().toString())
+    }
+
+    @Test
+    fun `older versions, one for each round of editing and before a big loss`() {
+        fun text(body: String) = Content("t", body)
+        val start = 10 * PAUSE
+        var kept = Versions().keep(text("one"), text("one t"), start).keep(text("one t"), text("one two"), start + 1000)
+        assertEquals(Versions(start + 1000, listOf(Version(start, text("one")))), kept)
+        val long = "x".repeat(200)
+        kept = kept.keep(text(long), text(""), start + 2000)
+        assertEquals(listOf(long, "one"), kept.list.map { it.content.body })
+        assertEquals(kept.list, kept.keep(Content("", ""), text("a"), start + 5 * PAUSE).list)
+        assertEquals(kept.list, kept.keep(text(long), text("a"), start + 5 * PAUSE).list)
+        for (i in 1..50) {
+            kept = kept.keep(text("$i"), text("${i + 1}"), start + 5 * i * PAUSE)
+        }
+        assertEquals(20, kept.list.size)
+        assertEquals(kept.list, Versions.fromJson(kept.toJson()).list)
+    }
+
+    @Test
+    fun `an overwritten text and deleted rows are brought back`() {
+        val text = notes.addText(null, "Title", " first \n")
+        notes.update(text, "body" to "y".repeat(300))
+        notes.update(text, "body" to "oops")
+        assertEquals("y".repeat(300), notes.versions(text).first().content.text)
+        notes.restore(text, notes.versions(text).first().content)
+        assertEquals("y".repeat(300), notes.get(text)!!.text("body"))
+        assertEquals("oops", notes.versions(text).first().content.text)
+        // The same after a restart
+        assertEquals(notes.versions(text), Notes(memory.saved.values.toList(), Clock(newDeviceId()), memory).versions(text))
+
+        val list = notes.addNote(CHECKLIST, null)
+        notes.addText(list, "", "Milk\n${"Bread ".repeat(30)}")
+        notes.update(notes.rows(list).first().id, "done" to true)
+        val shared = notes.shareNote(list)
+        val before = texts(shared)
+        notes.update(notes.rows(shared).map { it.id }, "gone" to true)
+        notes.restore(shared, notes.versions(shared).first().content)
+        assertEquals(before, texts(shared))
+        assertEquals(listOf(true, false), notes.rows(shared).map { it.flag("done") })
+        notes.delete(listOf(text))
+        assertNull(memory.versions[text])
+    }
+
+    @Test
+    fun `text from another app goes into a note`() {
+        val new = notes.addText(null, "A page", "https://a.fi\n")
+        assertEquals("A page" to "https://a.fi", notes.get(new)!!.let { it.text("title") to it.text("body") })
+        notes.addText(new, "ignored", "more")
+        assertEquals("https://a.fi\n\nmore", notes.get(new)!!.text("body"))
+        val list = notes.addNote(CHECKLIST, null)
+        notes.addText(list, "", "a\n\nb")
+        assertEquals(listOf("a", "b"), texts(list))
     }
 
     @Test

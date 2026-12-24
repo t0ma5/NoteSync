@@ -147,4 +147,28 @@
     <string name="preview_title">Shopping</string>
     <string name="preview_one">Milk</string>
     <string name="preview_two">Bread</string>
+
+    <string name="add_to">Add to</string>
+    <string name="text_added">Added</string>
+
+    <string name="remind_me">Remind me</string>
+    <string name="remind_text">It shows on top of your notes, the next time the app is open after that.</string>
+    <string name="reminder_set">Reminder: %1$s</string>
+    <string name="reminder_at">Reminder · %1$s</string>
+    <string name="reminder_removed">Reminder removed</string>
+    <string name="this_evening">This evening</string>
+    <string name="tomorrow_morning">Tomorrow morning</string>
+    <string name="in_a_week">In a week</string>
+    <string name="pick_time">Pick a time</string>
+
+    <string name="older_versions">Older versions</string>
+    <string name="versions_text">What this note was before it was changed on this phone, or by a sync.</string>
+    <string name="versions_none">None yet. A version is kept when you change a note again after a while, or delete a lot at once.</string>
+    <string name="until">Until %1$s</string>
+    <string name="restored">Restored</string>
+
+    <string name="weekly_backup">Weekly backup</string>
+    <string name="weekly_on">Saved once a week in Download, in “Tomato Notes”</string>
+    <string name="weekly_off">Weekly backup is off</string>
+    <string name="backup_failed">The weekly backup could not be saved</string>
 </resources>

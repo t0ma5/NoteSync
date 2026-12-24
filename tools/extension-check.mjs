@@ -2,7 +2,7 @@
 // BROWSER = path of Brave or Chrome. Uses throwaway profiles, never your own.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deriveKeys, makeCode, newVaultKey, PAIRING } from '../extension/shared/crypto.js'
@@ -24,6 +24,11 @@ manifest.host_permissions = ['http://localhost/*']
 writeFileSync(join(extension, 'manifest.json'), JSON.stringify(manifest))
 
 async function openBrowser(name) {
+  // Backups must not end up in the real folder for downloads
+  const downloads = join(folder, `${name}-downloads`)
+  mkdirSync(join(folder, name, 'Default'), { recursive: true })
+  mkdirSync(downloads)
+  writeFileSync(join(folder, name, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false } }))
   const args = [`--user-data-dir=${join(folder, name)}`, '--headless=new', '--no-first-run', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging', 'about:blank']
   const browser = spawn(process.env.BROWSER, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
   const answers = new Map()
@@ -49,6 +54,14 @@ async function openBrowser(name) {
 
   return {
     problems,
+    savedFiles: () => readdirSync(downloads, { recursive: true }).filter(file => file.endsWith('.json')),
+    async runInBackground(expression) {
+      const { targetInfos } = await send('Target.getTargets')
+      const { targetId } = targetInfos.find(({ type, url }) => type === 'service_worker' && url.includes(id))
+      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+      const { exceptionDetails } = await send('Runtime.evaluate', { expression }, sessionId)
+      assert.equal(exceptionDetails, undefined)
+    },
     async open(query = '') {
       const { targetId } = await send('Target.createTarget', { url: `chrome-extension://${id}/app.html${query}`, newWindow: true, width: 420, height: 640 })
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
@@ -213,6 +226,39 @@ try {
   await wait(3500)
   assert.equal(await pageB.run(sync + "return $('#sync-state').textContent"), 'Not synced')
   console.log('added and removed in the People menu, which only the admin has')
+
+  // The four extras
+  await pageA.run(sync)
+  await a.runInBackground(`chrome.contextMenus.onClicked.dispatch({ menuItemId: 'selection', selectionText: 'Marked words', pageUrl: 'https://example.com/a' }, { id: -1, title: 'Example page' })`)
+  assert.equal(await pageA.run(`await until(() => titles().includes('Example page')); ${bodyOf('Example page')} const text = body.value; button('Back').click(); await wait(100); return text`), 'Marked words\n\nhttps://example.com/a')
+  console.log('a right click on a page saves the marked text')
+
+  assert.equal(await pageA.run(`${bodyOf('Plan')} const before = body.value; type(body, 'x'.repeat(150)); await wait(200); type(body, 'Oops'); await wait(300)
+    button('More').click(); await wait(100); button('Older versions').click(); await until(() => $('.versions button')); return $('.versions .first').textContent`), 'x'.repeat(150))
+  await pageA.picture('versions')
+  assert.equal(await pageA.run(`$('.versions button').click(); await wait(100); button('Restore').click(); await wait(400); return $('#editor .body').value`), 'x'.repeat(150))
+  assert.equal(await pageA.run(`button('More').click(); await wait(100); button('Older versions').click(); await until(() => $('.versions button')); const first = $('.versions .first').textContent
+    button('Close').click(); return first`), 'Oops')
+  console.log('older versions: brought back, and the one before that is kept too')
+
+  await pageA.run("button('More').click(); await wait(100); button('Remind me').click(); await wait(200)")
+  await pageA.picture('remind')
+  assert.equal(await pageA.run(`type($('#question input'), '2026-01-02T09:00'); button('Set').click(); await wait(300); button('Back').click(); await wait(200); return $('.reminder button span:last-child').textContent`), 'Plan')
+  await pageA.picture('reminder')
+  await pageA.run("button('Done', $('#reminders')).click(); await wait(300); if ($('.reminder')) throw new Error('still there')")
+  console.log('a reminder stays on top until it is done')
+
+  // The weekly backup ran when the window was opened with notes in it, not again after that
+  const again = await a.open()
+  await wait(1500)
+  assert.equal(a.savedFiles().length, 1)
+  const copy = JSON.parse(readFileSync(join(folder, 'a-downloads', a.savedFiles()[0]), 'utf8'))
+  assert.ok(copy.records.length > 3 && !copy.records.some(record => record.kind === 'person'))
+  const third = await a.open()
+  await wait(1000)
+  assert.equal(a.savedFiles().length, 1)
+  await Promise.all([again.close(), third.close()])
+  console.log('the weekly backup is saved once')
   assert.deepEqual([...a.problems, ...b.problems], [])
   failed = false
 } finally {

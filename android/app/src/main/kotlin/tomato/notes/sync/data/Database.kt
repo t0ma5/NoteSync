@@ -100,6 +100,16 @@ class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1
         }
     }
 
+    override fun readVersions(note: String): String? = getMeta("versions-$note")
+
+    override fun writeVersions(note: String, value: String?) = writer.execute {
+        if (value == null) {
+            writableDatabase.delete("meta", "name = ?", arrayOf("versions-$note"))
+        } else {
+            setMeta(writableDatabase, "versions-$note", value)
+        }
+    }
+
     private fun encode(entry: Entry) = JsonObject(
         mapOf(
             "record" to entry.record.toJson(),

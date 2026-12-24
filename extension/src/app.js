@@ -1,6 +1,7 @@
 import { compareOrder, getField, orderBetween } from '../shared/records.js'
-import { importBackup, makeBackup, needsPassword, openTomatoBackup } from './backup.js'
+import { importBackup, needsPassword, openTomatoBackup } from './backup.js'
 import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
+import { askReminder, backupIfDue, isBackupOn, isDue, remindTime, saveBackup, setBackupOn, showTime, showVersions } from './extras.js'
 import { renderMarkdown } from './markdown.js'
 import { openNotes } from './storage.js'
 import { addShared, askToShare, isAdmin, showPeople, showShareCode, showSync, startSync } from './sync.js'
@@ -82,11 +83,7 @@ async function moveTo(list, id, targetId, after) {
 }
 
 async function createNote(type) {
-  const orders = engine.records('note').map(note => getField(note, 'order') ?? '').filter(Boolean).sort()
-  const tags = filter ? [filter] : []
-  const note = await engine.create('note', {
-    type, title: '', ...(type === 'text' ? { body: '' } : {}), tags, pinned: false, order: orderBetween('', orders[0] ?? null), created: Date.now(), trashed: 0
-  })
+  const note = await engine.addNote(type, { tags: filter ? [filter] : [] })
   leaveBin()
   refreshNow()
   openEditor(note.id, true)
@@ -136,6 +133,19 @@ function plainText(note) {
   return [titleOf(note), content].filter(Boolean).join('\n\n')
 }
 
+// Reminders whose time has come stay on top until they are done
+function renderReminders() {
+  const due = showBin ? [] : sortedNotes().filter(isDue).sort((a, b) => remindTime(a) - remindTime(b))
+  const looks = JSON.stringify(due.map(note => [note.id, note.f, rowsOf(note.id)[0]?.f]))
+  if ($('reminders').dataset.looks === looks) {
+    return
+  }
+  $('reminders').dataset.looks = looks
+  $('reminders').replaceChildren(...due.map(note => h('div', { className: 'reminder' },
+    h('button', { type: 'button', onclick: () => openEditor(note.id) }, h('span', { className: 'caps' }, `Reminder \u00b7 ${showTime(remindTime(note))}`), h('span', {}, nameOf(note))),
+    h('button', { type: 'button', className: 'text-button', onclick: () => change(note.id, { remind: 0 }) }, 'Done'))))
+}
+
 // The list. Pinned notes show their content, the others only a line.
 
 function checkbox(row) {
@@ -164,7 +174,8 @@ function noteInfo(note) {
   const shared = engine.isShared(note.id) && 'Shared'
   const count = openRows(note).length
   const progress = typeOf(note) === 'checklist' && rows.length > 0 && (count === 0 ? 'Done' : `${count} open`)
-  return [shared, progress].filter(Boolean).join(' \u00b7 ')
+  const reminder = remindTime(note) > Date.now() && showTime(remindTime(note))
+  return [shared, reminder, progress].filter(Boolean).join(' \u00b7 ')
 }
 
 // Without a title the first words of the note stand in
@@ -236,7 +247,7 @@ function renderList() {
   const notes = visibleNotes()
   const focused = document.activeElement?.dataset?.key
   const wanted = notes.map(note => {
-    const looks = JSON.stringify([showBin, note.f, rowsOf(note.id).map(row => [row.id, row.f])])
+    const looks = JSON.stringify([showBin, isDue(note), note.f, rowsOf(note.id).map(row => [row.id, row.f])])
     const shown = shownEntries.get(note.id)
     if (shown?.looks === looks) {
       return shown.entry
@@ -534,6 +545,8 @@ function noteMenu(id) {
       showMessage('Copied')
     }],
     ['Share', () => share(id)],
+    ['Remind me', () => askReminder(engine, id, time => change(id, { remind: time })), remindTime(note) > 0 || undefined],
+    !readOnly && ['Older versions', () => showVersions(engine, id, refresh)],
     ['Read only', () => change(id, { readOnly: !readOnly }), readOnly],
     done.length > 0 && !readOnly && null,
     done.length > 0 && !readOnly && ['Uncheck all', async () => {
@@ -611,12 +624,6 @@ async function readBackup(file) {
   showMessage(count === null ? 'This file is not a backup' : count === 0 ? 'Nothing new in this backup' : `${count} ${count === 1 ? 'note' : 'notes'} imported`)
 }
 
-function saveBackup() {
-  const url = URL.createObjectURL(new Blob([makeBackup(engine)], { type: 'application/json' }))
-  h('a', { href: url, download: `tomato-notes-${new Date().toLocaleDateString('sv')}.json` }).click()
-  setTimeout(() => URL.revokeObjectURL(url), 10_000)
-}
-
 // Page
 
 function openTab(query = '') {
@@ -629,8 +636,9 @@ function leaveBin() {
   search.value = ''
 }
 
-function mainMenu() {
+async function mainMenu() {
   const isLight = document.documentElement.dataset.theme === 'light'
+  const backupOn = await isBackupOn()
   const trashed = engine.records('note').filter(isTrashed)
   return [
     showBin
@@ -645,7 +653,12 @@ function mainMenu() {
     }],
     isAdmin() && ['People', () => showPeople(engine)],
     ['Import backup', chooseBackup],
-    ['Save backup', saveBackup],
+    ['Save backup', () => saveBackup(engine)],
+    ['Weekly backup', async () => {
+      await setBackupOn(!backupOn)
+      showMessage(backupOn ? 'Weekly backup is off' : 'Saved once a week in your downloads, in “Tomato Notes”')
+      await backupIfDue(engine)
+    }, backupOn],
     null,
     ['Light theme', () => {
       localStorage.setItem('theme', isLight ? 'dark' : 'light')
@@ -669,6 +682,7 @@ function refreshNow() {
   readRows()
   $('heading').textContent = showBin ? 'Bin' : 'Notes'
   renderTags()
+  renderReminders()
   renderList()
   if (open && editor.open) {
     renderEditor()
@@ -690,7 +704,7 @@ const linked = await startSync(engine.channel, state => { $('sync-state').textCo
 await clearOldBin()
 $('menu').append(icon('menu'))
 $('new').append(icon('plus'))
-$('menu').addEventListener('click', () => openMenu($('menu'), mainMenu()))
+$('menu').addEventListener('click', async () => openMenu($('menu'), await mainMenu()))
 $('new').addEventListener('click', () => openMenu($('new'), [
   ['Checklist', () => createNote('checklist')],
   ['Text note', () => createNote('text')],
@@ -708,6 +722,9 @@ document.addEventListener('keydown', event => {
   }
 })
 refreshNow()
+// A reminder can become due while this is open
+setInterval(refresh, 30_000)
+backupIfDue(engine)
 
 if (location.search === '?sync') {
   history.replaceState(null, '', 'app.html')

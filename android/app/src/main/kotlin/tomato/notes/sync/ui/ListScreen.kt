@@ -45,6 +45,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -64,6 +65,7 @@ import tomato.notes.sync.data.Record
 import tomato.notes.sync.data.TEXT
 
 private const val PINNED_ROWS = 12
+private const val MAX_REMINDERS = 3
 private val PreviewHeight = 180.dp
 private val LineStart = Regex("""^[#>\-*\s]+""")
 
@@ -78,6 +80,7 @@ fun ListScreen(
     onAddShared: () -> Unit,
     // Null for everyone but the admin
     onPeople: (() -> Unit)?,
+    now: Long,
     light: Boolean,
     onLight: (Boolean) -> Unit,
     onOpen: (id: String, isNew: Boolean) -> Unit,
@@ -142,6 +145,7 @@ fun ListScreen(
                             onPeople?.let { Choice(R.string.people, action = it) },
                             Choice(R.string.import_backup, divider = true, action = files.open),
                             Choice(R.string.save_backup, action = files.save),
+                            files.weekly?.let { Choice(R.string.weekly_backup, it, action = files.onWeekly) },
                             Choice(R.string.light_theme, light, divider = true) { onLight(!light) },
                         )
                     }
@@ -150,6 +154,12 @@ fun ListScreen(
         }
         if (tags.isNotEmpty() && !inBin) {
             Tags(tags, tag) { chosenTag = it }
+        }
+        if (!inBin) {
+            // The others come up once these are done
+            for (note in notes.list().filter { it.number("remind") in 1..now }.sortedBy { it.number("remind") }.take(MAX_REMINDERS)) {
+                Reminder(notes, note) { onOpen(note.id, false) }
+            }
         }
         if (ids.isEmpty()) {
             val isStart = !inBin && words.isNullOrBlank()
@@ -246,8 +256,10 @@ private fun NameLine(notes: Notes, note: Record) {
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleMedium,
         )
+        val remind = note.number("remind").takeIf { it > System.currentTimeMillis() }?.let { formatTime(LocalContext.current, it) }
         val info = listOfNotNull(
             if (notes.isShared(note.id)) stringResource(R.string.shared) else null,
+            remind,
             if (note.text("type") != CHECKLIST || rows.isEmpty()) null else if (open == 0) stringResource(R.string.done) else stringResource(R.string.open_count, open),
         )
         if (info.isNotEmpty()) {
