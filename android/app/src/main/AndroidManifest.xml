@@ -8,6 +8,10 @@
     <!-- For the app lock -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
+    <!-- Only for scanning a code. Without it, codes can be pasted. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
     <!-- No backup to Google: a copy restored on a second phone would sync as if it were the first one -->
     <application
         android:name=".NotesApp"

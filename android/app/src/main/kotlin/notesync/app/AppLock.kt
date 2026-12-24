@@ -37,7 +37,7 @@ import androidx.lifecycle.withResumed
 import notesync.app.ui.Caps
 import notesync.app.ui.LineButton
 
-// Choosing an image or scanning a code leaves the app for a moment and must not lock it
+// Choosing an image leaves the app for a moment and must not lock it
 private const val LOCK_AFTER = 60_000L
 
 class AppLock(private val app: Application) : Application.ActivityLifecycleCallbacks {

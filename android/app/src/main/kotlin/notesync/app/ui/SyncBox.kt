@@ -1,7 +1,11 @@
 package notesync.app.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.annotation.StringRes
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -31,9 +35,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.CoroutineScope
@@ -145,12 +146,26 @@ private fun CodeBox(
         }
         Unit
     }
+    var isScanning by remember { mutableStateOf(false) }
+    val askForCamera = rememberLauncherForActivityResult(RequestPermission()) { isAllowed ->
+        if (isAllowed) isScanning = true else problem = R.string.scan_denied
+    }
     val scan = {
-        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-        GmsBarcodeScanning.getClient(context, options).startScan()
-            .addOnSuccessListener { it.rawValue?.let(use) }
-            .addOnFailureListener { problem = R.string.scan_failed }
-        Unit
+        problem = null
+        if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            problem = R.string.scan_failed
+        } else if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            isScanning = true
+        } else {
+            askForCamera.launch(Manifest.permission.CAMERA)
+        }
+    }
+    if (isScanning) {
+        ScanBox({ isScanning = false }) {
+            isScanning = false
+            use(it)
+        }
+        return
     }
     ActionBox(
         stringResource(title), stringResource(intro), onClose,

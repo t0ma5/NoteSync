@@ -1,5 +1,7 @@
 package notesync.app
 
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.time.LocalDateTime
@@ -51,6 +53,7 @@ import notesync.app.data.openTomatoBackup
 import notesync.app.data.orderBetween
 import notesync.app.data.parseMarkdown
 import notesync.app.data.with
+import notesync.app.ui.readQrCode
 
 const val TOMATO_BACKUP = """{"notes":[
 {"id":5,"title":"Second","value":"# Hi\nthere","type":"TYPE_TEXT","path":"","protectionType":-1,"protectionHash":"","sortOrder":2,"tags":"home, work"},
@@ -358,6 +361,23 @@ class DataTest {
         notes.update(plan, "title" to "New")
         notes.renameLinks("Final", "New")
         assertEquals("a [[Final]] b [[Else]] `x`", notes.get(other)!!.text("body"))
+    }
+
+    @Test
+    fun `the scanner reads a pairing code from a camera picture`() {
+        val code = makeCode("https://notes.example.com")
+        val (stride, width, height) = listOf(1344, 1280, 720)
+        val qr = QRCodeWriter().encode(code, BarcodeFormat.QR_CODE, 400, 400)
+        fun picture(isTurned: Boolean) = ByteArray(stride * height) { i ->
+            val x = i % stride - 500
+            val y = i / stride - 150
+            val isDark = x in 0..<400 && y in 0..<400 && if (isTurned) qr[y, 399 - x] else qr[x, y]
+            (if (isDark) 40 else 200).toByte()
+        }
+        assertEquals(code, readQrCode(picture(false), stride, width, height))
+        // The sensor lies on its side in most phones
+        assertEquals(code, readQrCode(picture(true), stride, width, height))
+        assertNull(readQrCode(ByteArray(stride * height) { 90 }, stride, width, height))
     }
 
     @Test

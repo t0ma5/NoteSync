@@ -18,6 +18,11 @@ Notes and checklists that sync, encrypted, between an Android app and a browser 
 `brave://extensions` → Developer mode → Load unpacked → the `extension` folder. After changing a file, reload it there.
 Notes stay in the browser until sync is set up, so removing the extension deletes them: save a backup first.
 
+## Install the Android app
+
+Get the APK from [Releases](https://github.com/t0ma5/NoteSync/releases/latest). It works without Google Play services.
+To publish one, write what is new into `.github/RELEASE_NOTES.md` and push a commit whose message starts with `Release `.
+
 ## How the server works
 
 ```

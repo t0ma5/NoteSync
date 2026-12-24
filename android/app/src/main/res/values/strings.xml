@@ -90,7 +90,9 @@
     <string name="connected">Connected</string>
     <string name="pairing_code">Pairing code</string>
     <string name="code_incomplete">This code is not complete</string>
-    <string name="scan_failed">The scanner is not available on this phone. Paste the code instead.</string>
+    <string name="scan_failed">This phone has no camera. Paste the code instead.</string>
+    <string name="scan_denied">Scanning needs the camera. Allow it in the settings of the phone, or paste the code instead.</string>
+    <string name="scan_text">Point the camera at the code</string>
     <string name="sync_now">Sync now</string>
     <string name="close">Close</string>
     <string name="disconnect">Disconnect</string>
