@@ -177,6 +177,8 @@ fun ListScreen(
     if (toDelete.isNotEmpty()) {
         DeleteQuestion(R.plurals.delete_many, toDelete.size, { toDelete = emptyList() }) {
             notes.delete(toDelete)
+            // It may offer to undo what is gone now
+            messages.clear()
             toDelete = emptyList()
         }
     }

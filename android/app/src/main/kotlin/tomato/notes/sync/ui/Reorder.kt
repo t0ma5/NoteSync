@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,19 +80,22 @@ class Reorder(private val list: LazyListState) {
         dragged = null
     }
 
-    suspend fun scrollAtTheEdges(edge: Float, step: Float) {
+    // -1 = held near the top, 1 = near the bottom, 0 = anywhere else
+    fun edge(size: Float): Int {
+        val item = place(dragged) ?: return 0
+        val layout = list.layoutInfo
+        return when {
+            top < layout.viewportStartOffset + size && list.canScrollBackward -> -1
+            top + item.size > layout.viewportEndOffset - layout.afterContentPadding - size && list.canScrollForward -> 1
+            else -> 0
+        }
+    }
+
+    suspend fun scroll(step: Float) {
         while (true) {
             withFrameNanos { }
-            val item = place(dragged) ?: continue
-            val layout = list.layoutInfo
-            val scrolled = when {
-                top < layout.viewportStartOffset + edge -> list.scrollBy(-step)
-                top + item.size > layout.viewportEndOffset - layout.afterContentPadding - edge -> list.scrollBy(step)
-                else -> 0f
-            }
-            if (scrolled != 0f) {
-                settle()
-            }
+            list.scrollBy(step)
+            settle()
         }
     }
 }
@@ -99,11 +103,10 @@ class Reorder(private val list: LazyListState) {
 @Composable
 fun rememberReorder(list: LazyListState): Reorder {
     val reorder = remember(list) { Reorder(list) }
-    val density = LocalDensity.current
-    if (reorder.dragged != null) {
-        LaunchedEffect(reorder) {
-            with(density) { reorder.scrollAtTheEdges(40.dp.toPx(), 6.dp.toPx()) }
-        }
+    val (edgeSize, step) = with(LocalDensity.current) { 40.dp.toPx() to 6.dp.toPx() }
+    val edge by remember(reorder, edgeSize) { derivedStateOf { reorder.edge(edgeSize) } }
+    if (edge != 0) {
+        LaunchedEffect(reorder, edge) { reorder.scroll(edge * step) }
     }
     return reorder
 }

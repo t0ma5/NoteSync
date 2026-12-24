@@ -60,6 +60,10 @@ import tomato.notes.sync.data.openTomatoBackup
 class Messages(private val scope: CoroutineScope, private val host: SnackbarHostState, private val undoLabel: String) {
     private var job: Job? = null
 
+    fun clear() {
+        job?.cancel()
+    }
+
     fun show(text: String, undo: (() -> Unit)? = null) {
         job?.cancel()
         job = scope.launch {

@@ -57,7 +57,6 @@
     <string name="cancel">Cancel</string>
     <string name="undo">Undo</string>
     <string name="delete_forever">Delete for good?</string>
-    <string name="delete_one">“%1$s” will be gone for good.</string>
     <plurals name="delete_many">
         <item quantity="one">%1$d note will be gone for good.</item>
         <item quantity="other">%1$d notes will be gone for good.</item>
