@@ -193,6 +193,21 @@ try {
   assert.deepEqual(await pageB.run(sync + 'return titles()'), ['Plan', 'Shopping'])
   console.log('disconnected and connected again: nothing twice')
 
+  // B writes into a note, and A shares it before it has heard of that. Without the server it is not shared at all.
+  const shareNow = "button('More').click(); await wait(100); button('Share').click(); await wait(200); button('Share', $('#question')).click();"
+  await pageA.run("button('New note').click(); await wait(100); button('Note', $('.menu')).click(); await wait(100); type($('#editor .title'), 'Both'); type($('#editor .body'), 'first'); await wait(300); button('Back').click(); await wait(200); " + sync)
+  await pageB.run(sync + bodyOf('Both') + "type(body, 'first, and more from B'); await wait(300); button('Back').click(); await wait(200)")
+  await server.dispose()
+  assert.equal(await pageA.run("button('Both').click(); await wait(100); " + shareNow + " await until(() => $('#snackbar').textContent.startsWith('Not shared')); return titles().includes('Both')"), true)
+  server = await startServer([keys], join(folder, 'server'), Number(port))
+  await pageB.run(sync)
+  await pageA.run("button('Both').click(); await wait(100); " + shareNow + " await until(() => $('.qr')); button('Close').click(); await wait(100); if (button('Edit')) button('Edit').click()")
+  assert.equal(await pageA.run("return $('#editor .body').value"), 'first, and more from B')
+  await pageA.run("button('More').click(); await wait(100); button('Delete').click(); await wait(300); " + sync)
+  await pageB.run(sync)
+  assert.deepEqual([await pageA.run('return titles()'), await pageB.run('return titles()')], [['Plan', 'Shopping'], ['Plan', 'Shopping']])
+  console.log('shared right after a change on another device: the change is in it')
+
   // B now belongs to a friend, who connects with a pairing code of their own
   await pageB.run("button('Menu').click(); await wait(100); button('Sync').click(); await wait(200); button('Disconnect').click(); await wait(200); button('Disconnect').click(); await wait(500)")
   const friendCode = await pageA.run(`
