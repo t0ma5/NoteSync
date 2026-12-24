@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -197,13 +199,14 @@ fun MenuAction(@DrawableRes icon: Int, label: String, choices: () -> List<Choice
 }
 
 @Composable
-fun Question(title: String, text: String, action: String, onCancel: () -> Unit, onConfirm: () -> Unit, content: @Composable () -> Unit = {}) {
-    Dialog(onCancel) {
+fun ActionBox(title: String, text: String, onClose: () -> Unit, actions: List<Action>, content: @Composable () -> Unit = {}) {
+    Dialog(onClose) {
         Column(
             Modifier
                 .widthIn(max = 360.dp)
                 .background(MaterialTheme.colorScheme.background)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             Arrangement.spacedBy(12.dp),
         ) {
@@ -211,12 +214,17 @@ fun Question(title: String, text: String, action: String, onCancel: () -> Unit, 
             Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             content()
             FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(8.dp, Alignment.End), Arrangement.spacedBy(8.dp)) {
-                LineButton(stringResource(R.string.cancel), onCancel)
-                LineButton(action, onConfirm, strong = true)
+                actions.forEach { LineButton(it.text, it.onClick, strong = it.strong) }
             }
         }
     }
 }
+
+@Composable
+fun Question(title: String, text: String, action: String, onCancel: () -> Unit, onConfirm: () -> Unit, content: @Composable () -> Unit = {}) =
+    ActionBox(title, text, onCancel, listOf(Action(stringResource(R.string.cancel), onClick = onCancel), Action(action, strong = true, onClick = onConfirm)), content)
+
+class Action(val text: String, val strong: Boolean = false, val onClick: () -> Unit)
 
 // Swiped to either side far enough, it goes away. Always the same modifiers, also when off: taking some away would
 // break off a drag that is going on.

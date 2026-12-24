@@ -66,6 +66,8 @@ android {
 
 tasks.withType<Test>().configureEach {
     systemProperty("screenshots", layout.buildDirectory.dir("screenshots").get().asFile.path)
+    // Set by tools/cross-check.mjs
+    inputs.property("pairingCode", providers.environmentVariable("PAIRING_CODE").orElse(""))
     maxHeapSize = "2g"
     testLogging {
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -78,10 +80,12 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.google.code.scanner)
 
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     debugImplementation(platform(libs.androidx.compose.bom))
     debugImplementation(libs.androidx.compose.ui.test.manifest)

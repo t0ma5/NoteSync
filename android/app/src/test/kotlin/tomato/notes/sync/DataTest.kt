@@ -26,6 +26,7 @@ import tomato.notes.sync.data.Item
 import tomato.notes.sync.data.Notes
 import tomato.notes.sync.data.Record
 import tomato.notes.sync.data.Storage
+import tomato.notes.sync.data.SyncState
 import tomato.notes.sync.data.TEXT
 import tomato.notes.sync.data.importBackup
 import tomato.notes.sync.data.makeBackup
@@ -45,10 +46,12 @@ const val TOMATO_BACKUP = """{"notes":[
 {"id":7,"title":"Broken","value":"[{oops","type":"TYPE_CHECKLIST","path":"","protectionType":-1,"protectionHash":"","sortOrder":4}
 ],"checklistSorting":[null,0,null,null]}"""
 
-private class Memory : Storage {
+class Memory : Storage {
     val saved = mutableMapOf<String, Entry>()
-    override fun save(entries: List<Entry>) {
+    var sync: SyncState? = null
+    override fun save(entries: List<Entry>, sync: SyncState?) {
         entries.forEach { saved[it.record.id] = it }
+        this.sync = sync ?: this.sync
     }
 }
 

@@ -51,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tomato.notes.sync.R
 import tomato.notes.sync.data.Notes
+import tomato.notes.sync.data.Sync
 import tomato.notes.sync.data.importBackup
 import tomato.notes.sync.data.makeBackup
 import tomato.notes.sync.data.needsPassword
@@ -76,9 +77,10 @@ class Messages(private val scope: CoroutineScope, private val host: SnackbarHost
 }
 
 @Composable
-fun NotesScreens(notes: Notes?, light: Boolean, onLight: (Boolean) -> Unit) {
+fun NotesScreens(notes: Notes?, sync: Sync?, light: Boolean, onLight: (Boolean) -> Unit) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var isNew by rememberSaveable { mutableStateOf(false) }
+    var showSync by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val host = remember { SnackbarHostState() }
     val undo = stringResource(R.string.undo)
@@ -86,19 +88,22 @@ fun NotesScreens(notes: Notes?, light: Boolean, onLight: (Boolean) -> Unit) {
     val listState = rememberLazyListState()
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        if (notes == null) {
+        if (notes == null || sync == null) {
             return@Surface
         }
         Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
             val note = openId?.let(notes::get)?.takeIf { it.number("trashed") == 0L }
             if (note == null) {
                 val files = rememberBackupFiles(notes, messages)
-                ListScreen(notes, listState, messages, files, light, onLight) { id, new ->
+                ListScreen(notes, listState, messages, files, stateOf(sync), { showSync = true }, light, onLight) { id, new ->
                     openId = id
                     isNew = new
                 }
             } else {
                 NoteScreen(notes, note, isNew, messages) { openId = null }
+            }
+            if (showSync) {
+                SyncBox(sync, scope, messages) { showSync = false }
             }
             SnackbarHost(host, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)))
         }

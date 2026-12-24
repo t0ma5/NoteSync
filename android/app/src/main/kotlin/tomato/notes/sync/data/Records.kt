@@ -146,3 +146,82 @@ fun orderBetween(before: String, after: String?): String {
     }
     return if (after != null && after.length > 1) after.take(1) else DIGITS[low] + orderBetween(before.drop(1), null)
 }
+
+// For each line of base its line in other, or -1 (longest common subsequence). Null when that would take too long.
+private fun matchLines(base: List<String>, other: List<String>): IntArray? {
+    val matches = IntArray(base.size) { -1 }
+    var start = 0
+    while (start < base.size && start < other.size && base[start] == other[start]) {
+        matches[start] = start
+        start++
+    }
+    var baseEnd = base.size
+    var otherEnd = other.size
+    while (baseEnd > start && otherEnd > start && base[baseEnd - 1] == other[otherEnd - 1]) {
+        matches[--baseEnd] = --otherEnd
+    }
+    val rows = baseEnd - start
+    val columns = otherEnd - start
+    if (rows.toLong() * columns > 4_000_000) {
+        return null
+    }
+    val width = columns + 1
+    val lengths = IntArray((rows + 1) * width)
+    for (i in rows - 1 downTo 0) {
+        for (j in columns - 1 downTo 0) {
+            lengths[i * width + j] = if (base[start + i] == other[start + j]) {
+                lengths[(i + 1) * width + j + 1] + 1
+            } else {
+                maxOf(lengths[(i + 1) * width + j], lengths[i * width + j + 1])
+            }
+        }
+    }
+    var i = 0
+    var j = 0
+    while (i < rows && j < columns) {
+        when {
+            base[start + i] == other[start + j] -> matches[start + i++] = start + j++
+            lengths[(i + 1) * width + j] >= lengths[i * width + j + 1] -> i++
+            else -> j++
+        }
+    }
+    return matches
+}
+
+// Both changes to a text put together, or null when they touch the same lines
+fun mergeText(baseText: String, textA: String, textB: String): String? {
+    val (base, a, b) = listOf(baseText, textA, textB).map { it.split('\n') }
+    val inA = matchLines(base, a) ?: return null
+    val inB = matchLines(base, b) ?: return null
+    val result = mutableListOf<String>()
+    var i = 0
+    var ia = 0
+    var ib = 0
+    while (i < base.size || ia < a.size || ib < b.size) {
+        if (i < base.size && inA[i] == ia && inB[i] == ib) {
+            result += base[i]
+            i++
+            ia++
+            ib++
+            continue
+        }
+        var next = i
+        while (next < base.size && (inA[next] == -1 || inB[next] == -1)) {
+            next++
+        }
+        val endA = if (next < base.size) inA[next] else a.size
+        val endB = if (next < base.size) inB[next] else b.size
+        val partBase = base.subList(i, next)
+        val partA = a.subList(ia, endA)
+        val partB = b.subList(ib, endB)
+        result += when {
+            partA == partBase || partA == partB -> partB
+            partB == partBase -> partA
+            else -> return null
+        }
+        i = next
+        ia = endA
+        ib = endB
+    }
+    return result.joinToString("\n")
+}

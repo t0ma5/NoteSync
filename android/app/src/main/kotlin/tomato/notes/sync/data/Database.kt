@@ -36,22 +36,23 @@ class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1
         }
     }
 
-    // Tells this device's changes from those of the others
-    fun device(): String {
-        readableDatabase.rawQuery("SELECT value FROM meta WHERE name = 'device'", null).use { cursor ->
-            if (cursor.moveToFirst()) {
-                return cursor.getString(0)
-            }
+    private fun getMeta(name: String): String? =
+        readableDatabase.rawQuery("SELECT value FROM meta WHERE name = ?", arrayOf(name)).use { if (it.moveToFirst()) it.getString(0) else null }
+
+    private fun setMeta(db: SQLiteDatabase, name: String, value: String) {
+        val values = ContentValues().apply {
+            put("name", name)
+            put("value", value)
         }
-        return newDeviceId().also { id ->
-            writableDatabase.insertOrThrow("meta", null, ContentValues().apply {
-                put("name", "device")
-                put("value", id)
-            })
-        }
+        db.insertWithOnConflict("meta", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    override fun save(entries: List<Entry>) = writer.execute {
+    // Tells this device's changes from those of the others
+    fun device(): String = getMeta("device") ?: newDeviceId().also { setMeta(writableDatabase, "device", it) }
+
+    fun syncState() = SyncState(getMeta("epoch")?.ifEmpty { null }, getMeta("cursor")?.toLong() ?: 0)
+
+    override fun save(entries: List<Entry>, sync: SyncState?) = writer.execute {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -61,6 +62,10 @@ class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1
                     put("data", encode(entry))
                 }
                 db.insertWithOnConflict("entries", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            if (sync != null) {
+                setMeta(db, "epoch", sync.epoch.orEmpty())
+                setMeta(db, "cursor", sync.cursor.toString())
             }
             db.setTransactionSuccessful()
         } finally {

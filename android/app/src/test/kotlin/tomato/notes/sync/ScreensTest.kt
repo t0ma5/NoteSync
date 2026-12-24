@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import java.io.File
@@ -30,6 +31,8 @@ import org.robolectric.annotation.GraphicsMode
 import tomato.notes.sync.data.CHECKLIST
 import tomato.notes.sync.data.Database
 import tomato.notes.sync.data.Notes
+import tomato.notes.sync.data.Problem
+import tomato.notes.sync.data.SyncState
 import tomato.notes.sync.data.TEXT
 import tomato.notes.sync.data.importBackup
 
@@ -149,6 +152,41 @@ class ScreensTest {
         rule.onNodeWithText("VIEW").performClick()
         rule.waitForIdle()
         assertTrue(notes.list().single { it.text("title") == "Trip to Tampere" }.text("body").contains("New "))
+    }
+
+    @Test
+    fun `connecting with a code`() {
+        fill()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Sync").performClick()
+        rule.onNodeWithContentDescription("Pairing code").performTextInput("TN1.wrong")
+        rule.onNodeWithText("CONNECT").performClick()
+        rule.onNodeWithText("This code is not complete").assertIsDisplayed()
+        picture("sync-connect")
+        // Nothing listens there, so this phone is offline
+        rule.onNode(hasSetTextAction() and hasText("TN1.wrong")).performTextReplacement(makeCode("http://localhost:9"))
+        rule.onNodeWithText("CONNECT").performClick()
+        rule.waitUntil(10_000) { app.sync!!.status.problem == Problem.OFFLINE }
+        rule.onNodeWithText("OFFLINE").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Sync").performClick()
+        picture("sync-offline")
+        rule.onNodeWithText("DISCONNECT").performClick()
+        rule.onNodeWithText("Disconnect?").assertIsDisplayed()
+        rule.onNodeWithText("DISCONNECT").performClick()
+        rule.waitUntil { !app.sync!!.isLinked }
+        assertEquals(6, notes.list().size)
+        assertEquals(null, app.code)
+    }
+
+    @Test
+    fun `the sync state is on disk`() {
+        val id = rule.runOnIdle { notes.addNote(TEXT, null).also { notes.startOver("an epoch") } }
+        rule.waitUntil(5_000) { Database(app).use { it.syncState() } == SyncState("an epoch", 0) }
+        rule.runOnIdle { notes.applySync(emptyList(), listOf(notes.get(id)!! to 7L), 7) }
+        rule.waitUntil(5_000) { Database(app).use { it.syncState() } == SyncState("an epoch", 7) }
+        val entry = Database(app).use { it.load() }.single()
+        assertEquals(7L to false, entry.seq to entry.dirty)
     }
 
     @Test

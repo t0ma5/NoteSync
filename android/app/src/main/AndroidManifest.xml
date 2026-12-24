@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Only for the sync, and only once a pairing code was entered -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- No backup to Google: a copy restored on a second phone would sync as if it were the first one -->
     <application
         android:name=".NotesApp"

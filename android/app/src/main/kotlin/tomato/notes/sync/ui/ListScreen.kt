@@ -73,6 +73,8 @@ fun ListScreen(
     listState: LazyListState,
     messages: Messages,
     files: BackupFiles,
+    syncState: String?,
+    onSync: () -> Unit,
     light: Boolean,
     onLight: (Boolean) -> Unit,
     onOpen: (id: String, isNew: Boolean) -> Unit,
@@ -114,9 +116,10 @@ fun ListScreen(
                 }
                 Caps(
                     stringResource(if (inBin) R.string.bin else R.string.notes),
-                    Modifier.weight(1f).padding(start = if (inBin) 6.dp else SidePadding).semantics { heading() },
+                    Modifier.padding(start = if (inBin) 6.dp else SidePadding, end = 12.dp).semantics { heading() },
                     MaterialTheme.typography.labelLarge,
                 )
+                Caps(syncState.orEmpty(), Modifier.weight(1f), MaterialTheme.typography.labelSmall, MaterialTheme.colorScheme.onSurfaceVariant)
                 IconAction(R.drawable.ic_search, stringResource(R.string.search), { words = "" })
                 if (!inBin) {
                     MenuAction(R.drawable.ic_add, stringResource(R.string.new_note)) {
@@ -131,6 +134,7 @@ fun ListScreen(
                     } else {
                         listOf(
                             Choice(R.string.bin) { inBin = true },
+                            Choice(R.string.sync, action = onSync),
                             Choice(R.string.import_backup, divider = true, action = files.open),
                             Choice(R.string.save_backup, action = files.save),
                             Choice(R.string.light_theme, light, divider = true) { onLight(!light) },

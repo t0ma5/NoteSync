@@ -4,24 +4,37 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.serialization.json.JsonPrimitive
 
 const val TEXT = "text"
 const val CHECKLIST = "checklist"
 const val COUNTER = "counter"
 
 private const val BIN_DAYS = 30L
+// The part of a stamp before the device
+private const val STAMP_TIME = 13
 
 // seq: the server's number of the version it is built on, 0 = never sent. dirty: has changes to send.
 // base: the body both sides last agreed on, for merging texts.
 data class Entry(val record: Record, val seq: Long = 0, val dirty: Boolean = true, val base: Field? = null)
 
+// What the server is known by, and how far its changes were read
+data class SyncState(val epoch: String? = null, val cursor: Long = 0)
+
 interface Storage {
-    fun save(entries: List<Entry>)
+    // Both in one step: the cursor must never be ahead of what was stored
+    fun save(entries: List<Entry>, sync: SyncState? = null)
 }
 
 // All notes, in memory. Changes show at once and are written away behind the scenes. Used on the main thread only.
-class Notes(stored: List<Entry>, internal val clock: Clock, private val storage: Storage) {
+class Notes(stored: List<Entry>, internal val clock: Clock, private val storage: Storage, syncState: SyncState = SyncState()) {
     private var entries by mutableStateOf(stored.associateBy { it.record.id })
+
+    var syncState = syncState
+        private set
+
+    // Runs after a change that was made on this device
+    var onChange: () -> Unit = {}
     private val rowsByNote by derivedStateOf {
         records("item").sortedWith(byOrder).groupBy { it.text("note") }
     }
@@ -56,6 +69,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         if (changed.isNotEmpty()) {
             entries = entries + changed.associateBy { it.record.id }
             storage.save(changed)
+            onChange()
         }
     }
 
@@ -152,5 +166,73 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
             else -> note.text("body")
         }
         return listOf(note.text("title"), content).filter { it.isNotEmpty() }.joinToString("\n\n")
+    }
+
+    // Syncing
+
+    fun unsent(): List<Entry> = entries.values.filter { it.dirty }
+
+    // For another server, or one with a new, empty database: everything here counts as unsent. The base of the texts
+    // stays: it still tells which ones were not changed here.
+    fun startOver(epoch: String?) {
+        syncState = SyncState(epoch)
+        entries = entries.mapValues { (_, entry) -> entry.copy(seq = 0, dirty = true) }
+        storage.save(entries.values.toList(), syncState)
+    }
+
+    // received: records of the server with their numbers. accepted: what was sent and stored there.
+    fun applySync(received: List<Pair<Record, Long>>, accepted: List<Pair<Record, Long>>, cursor: Long) {
+        val changed = mutableMapOf<String, Entry>()
+        for ((remote, seq) in received) {
+            clock.observe(remote)
+            for (entry in receive(changed[remote.id] ?: entries[remote.id], remote, seq)) {
+                changed[entry.record.id] = entry
+            }
+        }
+        for ((sent, seq) in accepted) {
+            val entry = changed[sent.id] ?: entries.getValue(sent.id)
+            changed[sent.id] = entry.copy(seq = seq, base = sent.f["body"], dirty = entry.record != sent)
+        }
+        syncState = syncState.copy(cursor = cursor)
+        entries = entries + changed
+        storage.save(changed.values.toList(), syncState)
+    }
+
+    // The new entry, and a second one when a text had to be kept twice
+    private fun receive(entry: Entry?, remote: Record, seq: Long): List<Entry> {
+        val theirs = remote.f["body"]
+        if (entry == null) {
+            return listOf(Entry(remote, seq, dirty = false, base = theirs))
+        }
+        var merged = mergeRecords(entry.record, remote)
+        val mine = entry.record.f["body"]
+        var second: Record? = null
+        if (!merged.isGone && bothChangedText(entry, mine, theirs)) {
+            val text = mergeText(entry.base.asText(), mine.asText(), theirs.asText())
+            if (text != null) {
+                merged = merged.with(mapOf("body" to text), clock)
+            } else {
+                val loser = if (merged.f["body"] == mine) remote else entry.record
+                second = Record(newId(), "note").with(loser.f.mapValues { it.value.value } + ("conflictOf" to remote.id), clock)
+            }
+        }
+        return listOfNotNull(Entry(merged, seq, merged != remote, theirs), second?.let { Entry(it) })
+    }
+
+    private fun Field?.asText() = (this?.value as? JsonPrimitive)?.content.orEmpty()
+
+    private fun bothChangedText(entry: Entry, mine: Field?, theirs: Field?) = entry.dirty && mine != null && theirs != null &&
+        mine.value != theirs.value && mine.stamp != entry.base?.stamp && theirs.stamp != entry.base?.stamp &&
+        // My own earlier version, stored although its answer never arrived
+        mine.stamp.drop(STAMP_TIME) != theirs.stamp.drop(STAMP_TIME)
+
+    // Both devices may have imported the same backup before they were connected. Of notes that are exactly the same, the
+    // ones in noteIds go when there is another one.
+    fun deleteDoubles(noteIds: Set<String>) {
+        fun looks(note: Record) = listOf("type", "title", "body").map(note::text) to
+            rows(note.id).map { row -> listOf("text", "done", "count").map { row.f[it]?.value } }
+        val (mine, others) = list().partition { it.id in noteIds }
+        val known = others.mapTo(mutableSetOf(), ::looks)
+        delete(mine.filter { looks(it) in known }.map { it.id })
     }
 }
