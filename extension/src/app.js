@@ -3,7 +3,7 @@ import { importBackup, makeBackup, needsPassword, openTomatoBackup } from './bac
 import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
 import { renderMarkdown } from './markdown.js'
 import { openNotes } from './storage.js'
-import { showSync, startSync } from './sync.js'
+import { addShared, askToShare, showShareCode, showSync, startSync } from './sync.js'
 
 const PINNED_ROWS = 12
 const BIN_DAYS = 30
@@ -119,7 +119,8 @@ async function moveToBin(id) {
 
 async function deleteForGood(notes) {
   const text = notes.length === 1 ? `“${titleOf(notes[0]) || 'Untitled'}” will be gone for good.` : `${notes.length} notes will be gone for good.`
-  if (await ask({ title: 'Delete for good?', text, action: 'Delete' })) {
+  const others = notes.some(note => engine.isShared(note.id)) ? ' Shared notes stay with the others.' : ''
+  if (await ask({ title: 'Delete for good?', text: text + others, action: 'Delete' })) {
     for (const note of notes) {
       await engine.delete(note.id)
     }
@@ -160,11 +161,10 @@ const openRows = note => rowsOf(note.id).filter(row => typeOf(note) === 'counter
 
 function noteInfo(note) {
   const rows = rowsOf(note.id)
-  if (typeOf(note) !== 'checklist' || rows.length === 0) {
-    return ''
-  }
+  const shared = engine.isShared(note.id) && 'Shared'
   const count = openRows(note).length
-  return count === 0 ? 'Done' : `${count} open`
+  const progress = typeOf(note) === 'checklist' && rows.length > 0 && (count === 0 ? 'Done' : `${count} open`)
+  return [shared, progress].filter(Boolean).join(' \u00b7 ')
 }
 
 // Without a title the first words of the note stand in
@@ -504,6 +504,26 @@ function buildRow(row) {
   return { element, text, box }
 }
 
+async function share(id) {
+  let shared = id
+  if (!engine.isShared(id)) {
+    if (!await askToShare()) {
+      return
+    }
+    // Saves a row that is typed but not added yet, and removes a note that is still empty
+    await closeEditor()
+    if (!engine.records('note').some(note => note.id === id)) {
+      showMessage('There is nothing to share yet')
+      return
+    }
+    // It gets a new id
+    shared = await engine.shareNote(id)
+    refreshNow()
+    openEditor(shared)
+  }
+  await showShareCode(engine, shared)
+}
+
 function noteMenu(id) {
   const note = engine.get(id)
   const done = rowsOf(id).filter(row => getField(row, 'done'))
@@ -513,6 +533,7 @@ function noteMenu(id) {
       await navigator.clipboard.writeText(plainText(engine.get(id)))
       showMessage('Copied')
     }],
+    ['Share', () => share(id)],
     ['Read only', () => change(id, { readOnly: !readOnly }), readOnly],
     done.length > 0 && !readOnly && null,
     done.length > 0 && !readOnly && ['Uncheck all', async () => {
@@ -538,7 +559,7 @@ editor.addEventListener('close', () => editor.open || finishEditor())
 
 function closeEditor() {
   editor.close()
-  finishEditor()
+  return finishEditor()
 }
 
 async function finishEditor() {
@@ -554,7 +575,7 @@ async function finishEditor() {
   }
   const note = engine.get(id)
   // A new note that stayed empty is not worth keeping
-  if (note && !getField(note, 'gone') && !titleOf(note) && !getField(note, 'body') && rowsOf(id).length === 0) {
+  if (note && !getField(note, 'gone') && !engine.isShared(id) && !titleOf(note) && !getField(note, 'body') && rowsOf(id).length === 0) {
     await engine.delete(id)
   }
   refresh()
@@ -618,6 +639,10 @@ function mainMenu() {
     showBin && trashed.length > 0 && ['Empty bin', () => deleteForGood(trashed)],
     null,
     ['Sync', () => isPopup && !linked() ? openTab('?sync') : showSync()],
+    ['Add shared note', async () => {
+      await addShared(engine)
+      refresh()
+    }],
     ['Import backup', chooseBackup],
     ['Save backup', saveBackup],
     null,

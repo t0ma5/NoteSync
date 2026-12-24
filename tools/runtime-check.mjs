@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deriveKeys, newVaultKey } from '../extension/shared/crypto.js'
+import { deriveKeys, newVaultKey, PAIRING } from '../extension/shared/crypto.js'
 import { Engine } from '../extension/shared/engine.js'
 import { Clock, getField, newDeviceId } from '../extension/shared/records.js'
 import { contents } from '../test/helpers.js'
@@ -18,7 +18,7 @@ let requests = 0
 const post = (body, token = keys.token) => fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) })
 
 const start = async () => {
-  const runtime = await startServer(keys, data)
+  const runtime = await startServer([keys], data)
   url = new URL(`/v1/${keys.vault}/sync`, await runtime.ready)
   return runtime
 }

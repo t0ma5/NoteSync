@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { decryptRecord, deriveKeys, encryptRecord, makePairingCode, newVaultKey, readPairingCode, toHex } from '../extension/shared/crypto.js'
+import { decryptRecord, deriveKeys, encryptRecord, makeCode, newVaultKey, PAIRING, readCode, SHARING, toHex } from '../extension/shared/crypto.js'
 import { Clock, mergeText, newId, orderBetween } from '../extension/shared/records.js'
 import { makeServer } from './helpers.js'
 
@@ -20,14 +20,15 @@ test('a record opens only with its key and its id, and not when changed', async 
 
 test('pairing code', async () => {
   const key = newVaultKey()
-  const code = await makePairingCode('https://notes.example.com', key)
-  const read = await readPairingCode(` ${code}\n`)
+  const code = await makeCode(PAIRING, 'https://notes.example.com', key)
+  const read = await readCode(PAIRING, ` ${code}\n`)
   assert.equal(read.server, 'https://notes.example.com')
   assert.deepEqual(read.vaultKey, key)
-  assert.equal(await readPairingCode(code.slice(0, -1)), null)
-  assert.equal(await readPairingCode(code.replace('TN1.a', 'TN1.b')), null)
-  assert.equal(await readPairingCode(await makePairingCode('http://notes.example.com', key)), null)
-  assert.equal(await readPairingCode('hello'), null)
+  assert.equal(await readCode(PAIRING, code.slice(0, -1)), null)
+  assert.equal(await readCode(PAIRING, code.replace('TN1.a', 'TN1.b')), null)
+  assert.equal(await readCode(PAIRING, await makeCode(PAIRING, 'http://notes.example.com', key)), null)
+  assert.equal(await readCode(PAIRING, 'hello'), null)
+  assert.equal(await readCode(SHARING, code), null)
 })
 
 // The Android app must produce exactly these values too
@@ -43,7 +44,8 @@ test('fixed values', async () => {
     ivHex: toHex(iv),
     recordJson: JSON.stringify(record),
     data: await encryptRecord(encryptKey, record, iv),
-    pairingCode: await makePairingCode('https://notes.example.com', vaultKey),
+    pairingCode: await makeCode(PAIRING, 'https://notes.example.com', vaultKey),
+    sharingCode: await makeCode(SHARING, 'https://notes.example.com', vaultKey),
     orders: [['', null], ['V', null], ['z', null], ['', 'V'], ['', '1'], ['V', 'W'], ['V', 'VV']].map(([a, b]) => [a, b, orderBetween(a, b)])
   }
   const file = new URL('./shared/vectors.json', import.meta.url)

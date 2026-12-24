@@ -9,7 +9,7 @@ const TYPES = { TYPE_TEXT: 'text', TYPE_CHECKLIST: 'checklist', TYPE_COUNTER: 'c
 export const needsPassword = text => text.startsWith(TOMATO_PREFIX)
 
 export function makeBackup(engine) {
-  return JSON.stringify({ format: FORMAT, version: 1, records: Object.values(engine.state.entries).map(entry => entry.record) })
+  return JSON.stringify({ format: FORMAT, version: 1, records: Object.values(engine.state.entries).map(({ record, space }) => space ? { ...record, space } : record) })
 }
 
 // Tomato Notes: salt (16) | iv (12) | AES-256-GCM, key from PBKDF2-HMAC-SHA256. Returns null for a wrong password.
@@ -26,6 +26,7 @@ export async function openTomatoBackup(text, password) {
 }
 
 const isRecord = record => typeof record?.id === 'string' && /^[0-9a-z]{20}$/.test(record.id) && typeof record.kind === 'string' &&
+  (record.space === undefined || (typeof record.space === 'string' && /^[0-9a-z]{20}$/.test(record.space))) &&
   record.f !== null && typeof record.f === 'object' &&
   Object.values(record.f).every(field => Array.isArray(field) && typeof field[1] === 'string' && /^[0-9a-z]{21}$/.test(field[1]))
 
@@ -41,10 +42,10 @@ export async function importBackup(engine, text) {
     if (!Array.isArray(data.records) || !data.records.every(isRecord)) {
       return null
     }
-    const before = new Map(data.records.map(({ id }) => [id, engine.get(id)]))
-    await engine.adopt(data.records)
-    const changed = data.records.filter(({ id }) => engine.get(id) !== before.get(id))
-    return new Set(changed.map(record => record.kind === 'item' ? getField(record, 'note') : record.id)).size
+    const changed = new Set(await engine.adopt(data.records))
+    const notes = new Set(data.records.filter(record => changed.has(record.id))
+      .map(record => record.kind === 'item' ? getField(record, 'note') : record.id))
+    return engine.records('note').filter(note => notes.has(note.id)).length
   }
   const notes = Array.isArray(data) ? data : data?.notes
   if (!Array.isArray(notes) || !notes.every(note => typeof note?.title === 'string' && typeof note.value === 'string' && note.type in TYPES)) {

@@ -16,8 +16,8 @@ export function fromBase64(text) {
   return Uint8Array.from(atob(text), c => c.charCodeAt(0))
 }
 
-const toBase64Url = bytes => toBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
-const fromBase64Url = text => fromBase64(text.replaceAll('-', '+').replaceAll('_', '/'))
+export const toBase64Url = bytes => toBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
+export const fromBase64Url = text => fromBase64(text.replaceAll('-', '+').replaceAll('_', '/'))
 
 export function toHex(bytes) {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
@@ -69,17 +69,21 @@ export async function decryptRecord(encryptKey, id, data) {
 
 const check = async text => toHex((await sha256(encoder.encode(text))).subarray(0, 4))
 
-export async function makePairingCode(server, vaultKey) {
-  const text = `TN1.${toBase64Url(encoder.encode(server))}.${toBase64Url(vaultKey)}`
+// PAIRING: all notes of a person, for their own devices. SHARING: one shared note, for someone else.
+export const PAIRING = 'TN1'
+export const SHARING = 'TNS1'
+
+export async function makeCode(kind, server, vaultKey) {
+  const text = `${kind}.${toBase64Url(encoder.encode(server))}.${toBase64Url(vaultKey)}`
   return `${text}.${await check(text)}`
 }
 
 // Returns null for anything that isn't a complete, correctly copied code
-export async function readPairingCode(code) {
+export async function readCode(kind, code) {
   try {
     const text = code.trim()
     const parts = text.split('.')
-    if (parts.length !== 4 || parts[0] !== 'TN1' || parts[3] !== await check(parts.slice(0, 3).join('.'))) {
+    if (parts.length !== 4 || parts[0] !== kind || parts[3] !== await check(parts.slice(0, 3).join('.'))) {
       return null
     }
     const server = decoder.decode(fromBase64Url(parts[1]))

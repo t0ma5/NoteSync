@@ -1,21 +1,37 @@
 // Keeps the local copy and syncs it. The caller provides `send(request)`, which posts to the server and returns its
 // answer or throws, and `save(ids)`, which writes those entries away (null = all). Everything works without a
 // connection; sync() catches up.
-import { decryptRecord, encryptRecord } from './crypto.js'
-import { compareOrder, getField, isGone, mergeRecords, mergeText, newId, sameRecord, stampDevice, withFields } from './records.js'
+//
+// A shared note and its rows lie in a vault of their own, their "space": the id of the `share` record that holds its key.
+// That record is one of the person's own, so all their devices get it. It also holds what each person decides for
+// themselves about the note, such as the pin.
+import { decryptRecord, deriveKeys, encryptRecord, fromBase64Url, newVaultKey, toBase64Url } from './crypto.js'
+import { compareOrder, getField, isGone, mergeRecords, mergeText, newId, orderBetween, sameRecord, stampDevice, withFields } from './records.js'
 
 const MAX_PUSH = 100
 const MAX_PUSH_CHARS = 1_500_000
 // The server takes no bigger record. One like that waits here and must not hold up the others.
 const MAX_RECORD_CHARS = 1_500_000
 const MAX_ROUNDS = 200
+const MAX_SHARES = 40
+const OWN_FIELDS = ['pinned', 'order', 'tags', 'trashed', 'readOnly']
 
-export const emptyState = () => ({ epoch: null, cursor: 0, entries: {} })
+export const emptyState = () => ({ epoch: null, cursor: 0, shares: {}, entries: {} })
 
-// The version of a note that lost, as a note of its own
+const valuesOf = record => Object.fromEntries(Object.entries(record.f).map(([name, [value]]) => [name, value]))
+// The same key gives the same id on every device, so joining twice is joining once
+const shareIdOf = async key => (await deriveKeys(key)).vault.slice(0, 20)
+const isOwnField = name => OWN_FIELDS.includes(name)
+const split = values => [
+  Object.fromEntries(Object.entries(values).filter(([name]) => isOwnField(name))),
+  Object.fromEntries(Object.entries(values).filter(([name]) => !isOwnField(name)))
+]
+const isAnswer = answer => typeof answer?.epoch === 'string' && Number.isSafeInteger(answer.cursor) &&
+  Array.isArray(answer.changed) && Array.isArray(answer.accepted)
+
+// The version of a note that lost, as a note of its own. Of a shared note too: only the one who gets it sees it.
 function secondVersion(noteId, loser, clock) {
-  const values = Object.fromEntries(Object.entries(loser.f).map(([name, [value]]) => [name, value]))
-  return withFields({ id: newId(), kind: 'note', f: {} }, { ...values, conflictOf: noteId }, clock)
+  return withFields({ id: newId(), kind: 'note', f: {} }, { ...valuesOf(loser), conflictOf: noteId }, clock)
 }
 
 // The same record from two places on one device: an open window, and what is stored. seen = the stored body this
@@ -32,8 +48,8 @@ export function mergeCopies(mine, stored, seen, clock) {
     : { record: withFields(record, { body: text }, clock), copy: null }
 }
 
-// An entry: record, seq (the server's number of the version it is built on, 0 = never sent), dirty (has unsent changes)
-// and base (the body both sides last agreed on, for merging texts)
+// An entry: record, seq (the server's number of the version it is built on, 0 = never sent), dirty (has unsent changes),
+// base (the body both sides last agreed on, for merging texts) and, only for shared ones, space
 export class Engine {
   constructor({ state = emptyState(), clock, encryptKey, send, save = async () => {} }) {
     this.state = state
@@ -44,37 +60,77 @@ export class Engine {
     this.running = null
   }
 
+  // What an entry looks like to its user, or null when it belongs to a shared note they have left
+  #view({ record, space }) {
+    if (!space) {
+      return record
+    }
+    const share = this.state.entries[space]
+    if (!this.#isActive(share) || !['note', 'item'].includes(record.kind)) {
+      return null
+    }
+    if (record.kind === 'item' || isGone(record)) {
+      return record
+    }
+    const f = Object.fromEntries(Object.entries(record.f).filter(([name]) => !isOwnField(name)))
+    for (const name of OWN_FIELDS) {
+      if (share.record.f[name]) {
+        f[name] = share.record.f[name]
+      }
+    }
+    return { ...record, f }
+  }
+
+  // An empty key = left. Not `gone`, because the same code can be used again later.
+  #isActive(entry) {
+    return Boolean(entry && !entry.space && entry.record.kind === 'share' && getField(entry.record, 'key'))
+  }
+
   records(kind) {
-    return Object.values(this.state.entries).map(entry => entry.record).filter(record => record.kind === kind && !isGone(record))
+    return Object.values(this.state.entries).filter(entry => entry.record.kind === kind)
+      .map(entry => this.#view(entry)).filter(record => record && !isGone(record))
   }
 
   get(id) {
-    return this.state.entries[id]?.record
+    const entry = this.state.entries[id]
+    return (entry && this.#view(entry)) ?? undefined
+  }
+
+  isShared(id) {
+    return Boolean(this.state.entries[id]?.space)
   }
 
   async create(kind, values) {
     const record = withFields({ id: newId(), kind, f: {} }, values, this.clock)
-    this.state.entries[record.id] = { record, seq: 0, dirty: true, base: null }
+    this.#add(record, kind === 'item' ? this.state.entries[values.note]?.space : undefined)
     await this.save([record.id])
     return record
   }
 
-  // Records from a backup: new ones are added, known ones merged. Returns how many changed something.
+  #add(record, space) {
+    this.state.entries[record.id] = { record, seq: 0, dirty: true, base: null, ...(space ? { space } : {}) }
+  }
+
+  // Records from a backup: new ones are added, known ones merged. Returns the ids of those that changed something.
   async adopt(records) {
     const changed = []
-    for (const record of records) {
+    for (const { space, ...record } of records) {
       this.clock.observe(record)
       const entry = this.state.entries[record.id]
       const merged = entry ? mergeRecords(entry.record, record) : record
-      if (!entry || !sameRecord(merged, entry.record)) {
-        this.state.entries[record.id] = { seq: 0, base: null, ...entry, record: merged, dirty: true }
+      if (!entry) {
+        this.#add(record, space)
+        changed.push(record.id)
+      } else if (!sameRecord(merged, entry.record)) {
+        entry.record = merged
+        entry.dirty = true
         changed.push(record.id)
       }
     }
     if (changed.length > 0) {
       await this.save(changed)
     }
-    return changed.length
+    return changed
   }
 
   update(id, values) {
@@ -85,15 +141,12 @@ export class Engine {
   async updateAll(ids, values) {
     const changed = []
     for (const id of ids) {
-      const entry = this.state.entries[id]
-      if (!entry || isGone(entry.record)) {
-        continue
-      }
-      const record = withFields(entry.record, values, this.clock)
-      if (record !== entry.record) {
-        entry.record = record
-        entry.dirty = true
-        changed.push(id)
+      const { space, record } = this.state.entries[id] ?? {}
+      if (space && record.kind === 'note') {
+        const [own, shared] = split(values)
+        changed.push(...this.#change(space, own), ...this.#change(id, shared))
+      } else {
+        changed.push(...this.#change(id, values))
       }
     }
     if (changed.length > 0) {
@@ -101,10 +154,93 @@ export class Engine {
     }
   }
 
+  // Returns the ids that need saving
+  #change(id, values) {
+    const entry = this.state.entries[id]
+    if (!entry || isGone(entry.record)) {
+      return []
+    }
+    const record = withFields(entry.record, values, this.clock)
+    if (record === entry.record) {
+      return []
+    }
+    entry.record = record
+    entry.dirty = true
+    return [id]
+  }
+
   // For good, with the rows of the note. The recycle bin is the `trashed` field instead.
+  // A shared note is only left: the others keep it.
   async delete(id) {
+    const { space } = this.state.entries[id] ?? {}
+    if (space) {
+      await this.update(space, { key: '' })
+      return
+    }
     const items = this.records('item').filter(item => getField(item, 'note') === id)
     await this.updateAll([...items.map(item => item.id), id], { gone: true })
+  }
+
+  // Sharing. Whoever has the key of a shared note can read and change it.
+
+  shareKey(id) {
+    return fromBase64Url(getField(this.state.entries[this.state.entries[id].space].record, 'key'))
+  }
+
+  // Moves a note and its rows into a new space. They get new ids there. Returns the new id of the note.
+  async shareNote(id) {
+    const key = newVaultKey()
+    const share = await shareIdOf(key)
+    // No await from here to the save: an edit can't slip in between
+    const rows = this.records('item').filter(item => getField(item, 'note') === id)
+    const { conflictOf, ...values } = valuesOf(this.get(id))
+    const [own, shared] = split(values)
+    const make = (kind, recordId, fields) => withFields({ id: recordId, kind, f: {} }, fields, this.clock)
+    const note = make('note', newId(), shared)
+    const copies = rows.map(row => make('item', newId(), { ...valuesOf(row), note: note.id }))
+    this.#add(make('share', share, { ...own, key: toBase64Url(key) }))
+    for (const record of [note, ...copies]) {
+      this.#add(record, share)
+    }
+    const old = [...rows.map(row => row.id), id].flatMap(oldId => this.#change(oldId, { gone: true }))
+    await this.save([share, note.id, ...copies.map(copy => copy.id), ...old])
+    return note.id
+  }
+
+  // The note itself arrives with the next sync. Returns the id of its share.
+  async joinShare(key) {
+    const id = await shareIdOf(key)
+    const orders = this.records('note').map(note => getField(note, 'order')).filter(Boolean).sort()
+    const values = this.#isActive(this.state.entries[id])
+      ? { trashed: 0 }
+      : { key: toBase64Url(key), pinned: false, tags: [], trashed: 0, readOnly: false, order: orderBetween('', orders[0] ?? null) }
+    if (!this.state.entries[id]) {
+      this.#add({ id, kind: 'share', f: {} })
+    }
+    this.#change(id, values)
+    await this.save([id])
+    return id
+  }
+
+  // The notes of a share that have arrived
+  sharedNotes(share) {
+    return this.records('note').filter(note => this.state.entries[note.id].space === share)
+  }
+
+  // Removes what belongs to shared notes that were left, from this device only
+  async #forgetLeft() {
+    const isLeft = space => this.state.entries[space] && !this.#isActive(this.state.entries[space])
+    const removed = Object.keys(this.state.entries).filter(id => isLeft(this.state.entries[id].space))
+    for (const id of removed) {
+      delete this.state.entries[id]
+    }
+    const states = Object.keys(this.state.shares).filter(isLeft)
+    for (const space of states) {
+      delete this.state.shares[space]
+    }
+    if (removed.length + states.length > 0) {
+      await this.save([], removed)
+    }
   }
 
   // Rows that were added on one device while their note was deleted for good on another. Nothing shows them.
@@ -121,7 +257,7 @@ export class Engine {
       ...['type', 'title', 'body'].map(name => getField(note, name) ?? ''),
       ...(rows.get(note.id) ?? []).map(row => ['text', 'done', 'count'].map(name => getField(row, name) ?? null))
     ])
-    const notes = this.records('note').filter(note => !getField(note, 'trashed'))
+    const notes = this.records('note').filter(note => !getField(note, 'trashed') && !this.isShared(note.id))
     const mine = new Set(noteIds)
     const others = new Set(notes.filter(note => !mine.has(note.id)).map(looks))
     for (const note of notes) {
@@ -137,59 +273,92 @@ export class Engine {
     return this.running
   }
 
+  // The own vault and all shared ones go into the same request, so many shared notes don't mean many requests
   async #syncAll() {
-    const result = { received: 0, sent: 0, conflicts: 0, unreadable: 0, tooLong: 0 }
-    for (let round = 0; round < MAX_ROUNDS; round++) {
-      const { pushed, tooLong } = await this.#encryptChanges()
-      const answer = await this.send({
-        epoch: this.state.epoch,
-        since: this.state.cursor,
-        push: pushed.map(({ id, base, data }) => ({ id, base, data }))
-      })
+    const result = { received: 0, sent: 0, conflicts: 0, unreadable: 0, tooLong: 0, refused: 0 }
+    // Too long to be sent: id -> that version of the record
+    const tooLong = new Map()
+    const settled = new Set()
+    const broken = new Set()
+    await this.#forgetLeft()
 
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const parts = [{ space: '', encryptKey: this.encryptKey }]
+      for (const { id, f } of this.#openShares(settled, broken, tooLong).slice(0, MAX_SHARES)) {
+        try {
+          parts.push({ space: id, ...await deriveKeys(fromBase64Url(f.key[0])) })
+        } catch {
+          broken.add(id)
+          result.unreadable++
+        }
+      }
+      await this.#encryptChanges(parts, tooLong)
+
+      const [own, ...shares] = parts.map(({ space, vault, token, pushed }) => {
+        const { epoch, cursor } = this.#stateOf(space)
+        return { ...(space ? { vault, token } : {}), epoch, since: cursor, push: pushed.map(({ id, base, data }) => ({ id, base, data })) }
+      })
+      const { shares: shared = [], ...mine } = await this.send(shares.length > 0 ? { ...own, shares } : own) ?? {}
+      const answers = [mine, ...shared]
       // For example the login page of a hotel
-      if (typeof answer?.epoch !== 'string' || !Number.isSafeInteger(answer.cursor) || !Array.isArray(answer.changed) || !Array.isArray(answer.accepted)) {
+      if (answers.length !== parts.length || !answers.every((answer, i) => isAnswer(answer) || (i > 0 && answer?.refused === true))) {
         throw new Error('Not an answer of the server')
       }
-      if (answer.epoch !== this.state.epoch) {
-        this.startOver(answer.epoch)
-        await this.save(null)
-        continue
-      }
 
-      const received = []
-      for (const { id, seq, data } of answer.changed) {
-        try {
-          received.push({ seq, record: await decryptRecord(this.encryptKey, id, data) })
-        } catch {
-          result.unreadable++
+      for (const [i, part] of parts.entries()) {
+        const { epoch, changed = [] } = answers[i]
+        part.answer = answers[i]
+        part.received = []
+        if (epoch !== this.#stateOf(part.space).epoch) {
+          continue
+        }
+        for (const { id, seq, data } of changed) {
+          try {
+            part.received.push({ seq, record: await decryptRecord(part.encryptKey, id, data) })
+          } catch {
+            result.unreadable++
+          }
         }
       }
 
       // No await from here to the save: an edit can't slip in between
-      const changed = new Set()
-      for (const { seq, record } of received) {
-        const copy = this.#receive(record, seq)
-        changed.add(record.id)
-        if (copy) {
-          changed.add(copy)
-          result.conflicts++
+      let changed = new Set()
+      for (const { space, answer, pushed, received } of parts) {
+        if (answer.refused) {
+          broken.add(space)
+          result.refused++
+          continue
         }
+        if (answer.epoch !== this.#stateOf(space).epoch) {
+          this.startOver(answer.epoch, space)
+          settled.delete(space)
+          changed = null
+          continue
+        }
+        for (const { seq, record } of received) {
+          const copy = this.#receive(space, record, seq)
+          changed?.add(record.id)
+          if (copy) {
+            changed?.add(copy)
+            result.conflicts++
+          }
+        }
+        for (const { id, seq } of answer.accepted) {
+          const entry = this.state.entries[id]
+          const sent = pushed.find(change => change.id === id).record
+          entry.seq = seq
+          entry.base = sent.f.body ?? null
+          entry.dirty = !sameRecord(entry.record, sent)
+          changed?.add(id)
+        }
+        this.#stateOf(space).cursor = answer.cursor
+        result.received += received.length
+        result.sent += answer.accepted.length
+        answer.more ? settled.delete(space) : settled.add(space)
       }
-      for (const { id, seq } of answer.accepted) {
-        const entry = this.state.entries[id]
-        const sent = pushed.find(change => change.id === id).record
-        entry.seq = seq
-        entry.base = sent.f.body ?? null
-        entry.dirty = !sameRecord(entry.record, sent)
-        changed.add(id)
-      }
-      this.state.cursor = answer.cursor
-      result.received += received.length
-      result.sent += answer.accepted.length
-      await this.save([...changed])
+      await this.save(changed && [...changed].filter(id => this.state.entries[id]))
 
-      if (!answer.more && !Object.entries(this.state.entries).some(([id, entry]) => entry.dirty && tooLong.get(id) !== entry.record)) {
+      if (settled.has('') && !this.#hasUnsent('', tooLong) && this.#openShares(settled, broken, tooLong).length === 0) {
         result.tooLong = tooLong.size
         return result
       }
@@ -197,49 +366,71 @@ export class Engine {
     throw new Error('Sync did not settle')
   }
 
-  async #encryptChanges() {
-    const pushed = []
-    const tooLong = new Map()
-    let chars = 0
-    for (const [id, entry] of Object.entries(this.state.entries)) {
-      if (!entry.dirty) {
-        continue
-      }
-      const { record, seq } = entry
-      const data = await encryptRecord(this.encryptKey, record)
-      if (data.length > MAX_RECORD_CHARS) {
-        tooLong.set(id, record)
-        continue
-      }
-      if (pushed.length > 0 && chars + data.length > MAX_PUSH_CHARS) {
-        break
-      }
-      pushed.push({ id, base: seq, data, record })
-      chars += data.length
-      if (pushed.length === MAX_PUSH) {
-        break
+  #stateOf(space) {
+    return space ? this.state.shares[space] ??= { epoch: null, cursor: 0 } : this.state
+  }
+
+  #hasUnsent(space, tooLong) {
+    return Object.entries(this.state.entries).some(([id, entry]) =>
+      entry.dirty && (entry.space ?? '') === space && tooLong.get(id) !== entry.record)
+  }
+
+  #openShares(settled, broken, tooLong) {
+    return Object.values(this.state.entries).filter(entry => this.#isActive(entry)).map(entry => entry.record)
+      .filter(({ id }) => !broken.has(id) && (!settled.has(id) || this.#hasUnsent(id, tooLong)))
+  }
+
+  // Gives each part its `pushed`. The limits are for the whole request.
+  async #encryptChanges(parts, tooLong) {
+    let [chars, count] = [0, 0]
+    for (const part of parts) {
+      part.pushed = []
+      for (const [id, entry] of Object.entries(this.state.entries)) {
+        const { record, seq } = entry
+        if (!entry.dirty || (entry.space ?? '') !== part.space || tooLong.get(id) === record) {
+          continue
+        }
+        if (count === MAX_PUSH) {
+          return void parts.forEach(other => { other.pushed ??= [] })
+        }
+        const data = await encryptRecord(part.encryptKey, record)
+        if (data.length > MAX_RECORD_CHARS) {
+          tooLong.set(id, record)
+          continue
+        }
+        tooLong.delete(id)
+        if (count > 0 && chars + data.length > MAX_PUSH_CHARS) {
+          return void parts.forEach(other => { other.pushed ??= [] })
+        }
+        part.pushed.push({ id, base: seq, data, record })
+        chars += data.length
+        count++
       }
     }
-    return { pushed, tooLong }
   }
 
   // For another server, or one with a new, empty database: everything here counts as unsent. The base of the texts stays:
   // it still tells which ones were not changed here.
-  startOver(epoch) {
-    this.state.epoch = epoch
-    this.state.cursor = 0
+  startOver(epoch, space = '') {
+    Object.assign(this.#stateOf(space), { epoch, cursor: 0 })
     for (const entry of Object.values(this.state.entries)) {
-      entry.seq = 0
-      entry.dirty = true
+      if ((entry.space ?? '') === space) {
+        entry.seq = 0
+        entry.dirty = true
+      }
     }
   }
 
   // Returns the id of the second note when a text had to be kept twice
-  #receive(remote, seq) {
-    this.clock.observe(remote)
+  #receive(space, remote, seq) {
     const entry = this.state.entries[remote.id]
+    // Someone in a shared note can't reach the others
+    if (entry && (entry.space ?? '') !== space) {
+      return null
+    }
+    this.clock.observe(remote)
     if (!entry) {
-      this.state.entries[remote.id] = { record: remote, seq, dirty: false, base: remote.f.body ?? null }
+      this.state.entries[remote.id] = { record: remote, seq, dirty: false, base: remote.f.body ?? null, ...(space ? { space } : {}) }
       return null
     }
 

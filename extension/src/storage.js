@@ -61,7 +61,7 @@ export async function openNotes(onChange, { isBackground = false } = {}) {
   const seen = new Map()
 
   // Merges with what is stored, in one step, so a window with an older copy can't undo what was saved elsewhere
-  async function save(ids) {
+  async function save(ids, removed = []) {
     if (!isBackground) {
       // Before anything else: the toolbar window can be gone a moment later. The background script waits a little.
       tellBackground('changed')
@@ -90,8 +90,13 @@ export async function openNotes(onChange, { isBackground = false } = {}) {
         }
       }
     }
+    for (const id of removed) {
+      store.delete(id)
+      seen.delete(id)
+    }
     if (isBackground) {
-      transaction.objectStore('meta').put({ epoch: engine.state.epoch, cursor: engine.state.cursor }, 'sync')
+      const { epoch, cursor, shares } = engine.state
+      transaction.objectStore('meta').put({ epoch, cursor, shares }, 'sync')
     }
     await finished(transaction)
     channel.postMessage('changed')
@@ -104,7 +109,7 @@ export async function openNotes(onChange, { isBackground = false } = {}) {
       done(transaction.objectStore('entries').getAll()),
       done(transaction.objectStore('meta').get('sync'))
     ])
-    Object.assign(engine.state, sync ?? { epoch: null, cursor: 0 })
+    Object.assign(engine.state, { epoch: null, cursor: 0, shares: {} }, sync)
     entries.forEach((stored, i) => {
       const id = ids[i]
       const mine = engine.state.entries[id]

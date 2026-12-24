@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deriveKeys, makePairingCode, newVaultKey } from '../extension/shared/crypto.js'
+import { deriveKeys, makeCode, newVaultKey, PAIRING } from '../extension/shared/crypto.js'
 import { startServer } from './local-server.mjs'
 
 const folder = mkdtempSync(join(tmpdir(), 'tomato-check-'))
@@ -96,9 +96,11 @@ async function openBrowser(name) {
 
 const vaultKey = newVaultKey()
 const keys = await deriveKeys(vaultKey)
-let server = await startServer(keys, join(folder, 'server'))
+const friendKey = newVaultKey()
+const people = [keys, await deriveKeys(friendKey)]
+let server = await startServer(people, join(folder, 'server'))
 const { port } = await server.ready
-const code = await makePairingCode(`http://localhost:${port}`, vaultKey)
+const code = await makeCode(PAIRING, `http://localhost:${port}`, vaultKey)
 
 const checklist = JSON.stringify([{ id: 0, title: 'Milk', isDone: false }, { id: 1, title: 'Bread', isDone: true }])
 const old = { path: '', protectionType: -1, protectionHash: '' }
@@ -109,10 +111,11 @@ const backup = JSON.stringify({ notes: [
 const importNotes = `
   const files = new DataTransfer(); files.items.add(new File([${JSON.stringify(backup)}], 'b.json'))
   $('#file').files = files.files; $('#file').dispatchEvent(new Event('change')); await until(() => titles().length === 2);`
-const connect = `
+const connectWith = pairing => `
   button('Menu').click(); await wait(100); button('Sync').click(); await wait(200)
-  type($('#question input'), ${JSON.stringify(code)}); button('Connect').click()
+  type($('#question input'), ${JSON.stringify(pairing)}); button('Connect').click()
   await until(() => $('#snackbar').textContent === 'Connected');`
+const connect = connectWith(code)
 const sync = 'await chrome.runtime.sendMessage("sync"); await wait(200);'
 const bodyOf = title => `
   button(${JSON.stringify(title)}).click(); await wait(50); if (button('Edit')) button('Edit').click(); const body = $('#editor .body');`
@@ -159,7 +162,7 @@ try {
   await pageA.run("button('Back').click(); type($('.add'), 'Eggs'); $('.add').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); await wait(200); " + sync)
   assert.equal(await pageA.run("return $('#sync-state').textContent"), 'Offline')
   await pageA.picture('offline')
-  server = await startServer(keys, join(folder, 'server'), Number(port))
+  server = await startServer(people, join(folder, 'server'), Number(port))
   await pageA.run(sync)
   assert.equal(await pageA.run("return $('#sync-state').textContent"), '')
   assert.deepEqual(await pageB.run(sync + "button('Back').click(); await wait(100); return [...document.querySelectorAll('.note .text')].map(e => e.textContent)"), ['Milk', 'Eggs'])
@@ -170,6 +173,32 @@ try {
   await pageB.run(connect)
   assert.deepEqual(await pageB.run(sync + 'return titles()'), ['Plan', 'Shopping'])
   console.log('disconnected and connected again: nothing twice')
+
+  // B now belongs to a friend, who connects with a pairing code of their own
+  await pageB.run("button('Menu').click(); await wait(100); button('Sync').click(); await wait(200); button('Disconnect').click(); await wait(200); button('Disconnect').click(); await wait(500)")
+  await pageB.run(connectWith(await makeCode(PAIRING, `http://localhost:${port}`, friendKey)))
+  const shareCode = await pageA.run(`
+    let copied; navigator.clipboard.writeText = async text => { copied = text }
+    button('Shopping').click(); await wait(100); type($('#editor .add'), 'Half typed')
+    button('More').click(); await wait(100); button('Share').click(); await wait(200); button('Share', $('#question')).click()
+    await until(() => $('.qr')); button('Copy code').click(); await wait(100)
+    return copied`)
+  await pageA.picture('share')
+  await pageA.run("button('Close').click(); await wait(100); " + sync)
+  assert.match(shareCode, /^TNS1\./)
+  await pageA.picture('shared-note')
+  const add = value => `button('Menu').click(); await wait(100); button('Add shared note').click(); await wait(200)
+    type($('#question input'), ${JSON.stringify(value)}); button('Add', $('#question')).click(); await wait(200); await until(() => $('#snackbar').textContent); await wait(1500); return $('#snackbar span').textContent`
+  assert.equal(await pageB.run(add(code)), 'This is a pairing code, not the code of a shared note')
+  assert.equal(await pageB.run(add(shareCode)), 'Shared note added')
+  assert.deepEqual(await pageB.run('return titles()'), ['Plan', 'Shopping', 'Shopping'])
+  await pageB.picture('friend')
+  const shownRows = "[...document.querySelectorAll('#editor .row textarea')].map(e => e.value)"
+  assert.deepEqual(await pageB.run(`[...document.querySelectorAll('.note')].find(n => n.textContent.includes('Shared')).querySelector('h2 button').click(); await wait(100)
+    type($('#editor .add'), 'From the friend'); $('#editor .add').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); await wait(300); ${sync} return ${shownRows}`), ['Milk', 'Eggs', 'Half typed', 'From the friend', 'Bread'])
+  assert.deepEqual(await pageA.run(sync + `return ${shownRows}`), ['Milk', 'Eggs', 'Half typed', 'From the friend', 'Bread'])
+  assert.deepEqual(await pageA.run("button('Back').click(); await wait(100); return titles()"), ['Plan', 'Shopping'])
+  console.log('shared with a friend: both see the same rows, and only of that note')
   assert.deepEqual([...a.problems, ...b.problems], [])
   failed = false
 } finally {

@@ -9,6 +9,13 @@ export function createTables(sql) {
   sql.exec('INSERT OR IGNORE INTO vault (id, epoch, seq) VALUES (1, ?, 0)', crypto.randomUUID())
 }
 
+// The first one who uses a shared vault sets its token
+export function isAllowed(sql, tokenHash) {
+  sql.exec('CREATE TABLE IF NOT EXISTS access (id INTEGER PRIMARY KEY CHECK (id = 1), token_hash TEXT NOT NULL)')
+  sql.exec('INSERT OR IGNORE INTO access (id, token_hash) VALUES (1, ?)', tokenHash)
+  return sql.exec('SELECT token_hash FROM access').toArray()[0].token_hash === tokenHash
+}
+
 // Runs without a pause, so two devices can never mix. The changes are read before the push is stored: they then hold
 // only what others wrote, and the numbers of the push follow directly after them.
 export function syncRecords(sql, { epoch, since, push }) {

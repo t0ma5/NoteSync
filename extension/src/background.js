@@ -1,5 +1,5 @@
 // The only part that talks to the server. The windows send it messages; it starts, syncs, and stops again by itself.
-import { deriveKeys, readPairingCode } from '../shared/crypto.js'
+import { deriveKeys, PAIRING, readCode } from '../shared/crypto.js'
 import { getMeta, openNotes, setMeta } from './storage.js'
 
 const WAIT_AFTER_CHANGE = 2000
@@ -17,7 +17,7 @@ async function syncOnce() {
   }
   const engine = await notes
   try {
-    const { server, vaultKey } = await readPairingCode(link.code)
+    const { server, vaultKey } = await readCode(PAIRING, link.code)
     const { encryptKey, token, vault } = await deriveKeys(vaultKey)
     engine.encryptKey = encryptKey
     engine.send = async body => {
@@ -44,7 +44,8 @@ async function syncOnce() {
       result = await engine.sync()
       await setMeta('link', { code: link.code })
     }
-    await setMeta('status', { time: Date.now(), problem: unreadable > 0 ? 'unreadable' : result.tooLong > 0 ? 'tooLong' : null })
+    const problem = unreadable > 0 ? 'unreadable' : result.tooLong > 0 ? 'tooLong' : result.refused > 0 ? 'shareRefused' : null
+    await setMeta('status', { time: Date.now(), problem })
   } catch (error) {
     const last = await getMeta('status')
     await setMeta('status', { time: last?.time ?? null, problem: error instanceof Refused ? 'refused' : 'offline' })

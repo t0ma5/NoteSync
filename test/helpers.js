@@ -4,7 +4,7 @@ import { deriveKeys, newVaultKey, sha256, toHex } from '../extension/shared/cryp
 import { Engine, emptyState } from '../extension/shared/engine.js'
 import { Clock, getField, newDeviceId } from '../extension/shared/records.js'
 import { handleRequest } from '../worker/src/handler.js'
-import { createTables, syncRecords } from '../worker/src/store.js'
+import { createTables, isAllowed, syncRecords } from '../worker/src/store.js'
 
 export function memorySql() {
   const db = new DatabaseSync(':memory:')
@@ -16,29 +16,53 @@ export function memorySql() {
   }
 }
 
+// One server. person() adds someone with their own vault; the server itself stands for the first one.
 export async function makeServer(vaultKey = newVaultKey()) {
   const keys = await deriveKeys(vaultKey)
+  const people = {}
+  const allow = async ({ vault, token }) => { people[vault] = toHex(await sha256(new TextEncoder().encode(token))) }
+  await allow(keys)
   const server = {
     keys,
-    env: { VAULT_ID: keys.vault, TOKEN_HASH: toHex(await sha256(new TextEncoder().encode(keys.token))) },
+    get env() {
+      return { VAULTS: JSON.stringify(people) }
+    },
+    databases: new Map(),
     requests: 0,
     online: true,
     loseAnswers: 0,
     reset() {
-      this.sql = memorySql()
-      createTables(this.sql)
+      this.databases.clear()
+    },
+    get sql() {
+      return this.database(keys.vault)
+    },
+    database(vault) {
+      if (!this.databases.has(vault)) {
+        this.databases.set(vault, memorySql())
+        createTables(this.databases.get(vault))
+      }
+      return this.databases.get(vault)
+    },
+    async person() {
+      const theirs = await deriveKeys(newVaultKey())
+      await allow(theirs)
+      return { keys: theirs, send: (body, who) => this.send(body, who ?? theirs) }
     },
     fetch(path, init) {
-      return handleRequest(new Request(`https://sync.test${path}`, init), this.env, body => syncRecords(this.sql, body))
+      return handleRequest(new Request(`https://sync.test${path}`, init), this.env, async (vault, tokenHash, body) => {
+        const sql = this.database(vault)
+        return tokenHash === null || isAllowed(sql, tokenHash) ? syncRecords(sql, body) : null
+      })
     },
-    async send(body) {
+    async send(body, who = keys) {
       if (!this.online) {
         throw new Error('offline')
       }
       this.requests++
-      const response = await this.fetch(`/v1/${keys.vault}/sync`, {
+      const response = await this.fetch(`/v1/${who.vault}/sync`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${keys.token}` },
+        headers: { Authorization: `Bearer ${who.token}` },
         body: JSON.stringify(body)
       })
       if (response.status !== 200) {

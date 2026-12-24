@@ -10,5 +10,5 @@
     "bindings": [{ "name": "VAULT", "class_name": "Vault" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }]
-  // Secrets: VAULT_ID and TOKEN_HASH. The address is given at every deploy, see README.md.
+  // Secret: VAULTS, the people who may sync, made by tools/new-vault.mjs. The address is given at every deploy, see README.md.
 }

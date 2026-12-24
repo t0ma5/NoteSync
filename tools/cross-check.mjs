@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deriveKeys, makePairingCode, newVaultKey } from '../extension/shared/crypto.js'
+import { deriveKeys, makeCode, newVaultKey, PAIRING } from '../extension/shared/crypto.js'
 import { Engine } from '../extension/shared/engine.js'
 import { Clock, compareOrder, getField, newDeviceId, orderBetween } from '../extension/shared/records.js'
 import { startServer } from './local-server.mjs'
@@ -13,7 +13,7 @@ import { startServer } from './local-server.mjs'
 const folder = mkdtempSync(join(tmpdir(), 'tomato-cross-'))
 const vaultKey = newVaultKey()
 const keys = await deriveKeys(vaultKey)
-const server = await startServer(keys, folder)
+const server = await startServer([keys], folder)
 const address = `http://localhost:${(await server.ready).port}`
 
 const pc = new Engine({
@@ -45,7 +45,7 @@ try {
 
   const test = spawn('./gradlew', ['testDebugUnitTest', '--tests', '*.SyncTest', '--no-daemon'], {
     cwd: join(import.meta.dirname, '../android'),
-    env: { ...process.env, PAIRING_CODE: await makePairingCode(address, vaultKey) },
+    env: { ...process.env, PAIRING_CODE: await makeCode(PAIRING, address, vaultKey) },
     stdio: 'inherit'
   })
   const status = await new Promise((resolve, reject) => test.on('error', reject).on('exit', resolve))

@@ -1,5 +1,5 @@
 // What a window shows about the sync: connect, status, the QR code for the phone
-import { readPairingCode } from '../shared/crypto.js'
+import { makeCode, PAIRING, readCode, SHARING } from '../shared/crypto.js'
 import { ask, h, showBox, showMessage } from './dom.js'
 import { getMeta, tellBackground } from './storage.js'
 
@@ -13,7 +13,7 @@ let redraw = null
 
 async function read() {
   [link, status] = [await getMeta('link'), await getMeta('status')]
-  onState(!link ? '' : { offline: 'Offline', refused: 'Not synced', unreadable: 'Not synced', tooLong: 'Not synced' }[status?.problem] ?? '')
+  onState(!link ? '' : { offline: 'Offline', refused: 'Not synced', unreadable: 'Not synced', tooLong: 'Not synced', shareRefused: 'Not synced' }[status?.problem] ?? '')
   redraw?.()
 }
 
@@ -40,6 +40,7 @@ function describe() {
     case 'refused': return `The server refused this code.${last}`
     case 'unreadable': return 'Some notes on the server can’t be read with this code.'
     case 'tooLong': return 'A note is too long to sync (about 1 MB is the most). Everything else is synced.'
+    case 'shareRefused': return 'The server refused a shared note. Everything else is synced.'
     default: return time ? `Synced ${time}.` : 'Syncing…'
   }
 }
@@ -71,7 +72,7 @@ export function showSync() {
         }),
         button('Add phone', () => {
           redraw = null
-          showCode()
+          showCode('Add phone', 'In the app: menu, Sync, Scan. For your own devices only: whoever has this code can read all your notes.', link.code)
         }),
         button('Sync now', () => tellBackground('sync')),
         button('Close', leave, 'primary')))
@@ -93,7 +94,7 @@ function showConnect() {
   const close = showBox(h('form', {
     onsubmit: async event => {
       event.preventDefault()
-      const code = await readPairingCode(field.value)
+      const code = await readCode(PAIRING, field.value)
       if (!code) {
         fail('This code is not complete.')
         return
@@ -129,10 +130,10 @@ function loadQrMaker() {
   })
 }
 
-async function showCode() {
+async function drawQr(code) {
   await loadQrMaker()
   const qr = globalThis.qrcode(0, 'M')
-  qr.addData(link.code)
+  qr.addData(code)
   qr.make()
   const size = qr.getModuleCount()
   let path = ''
@@ -148,18 +149,71 @@ async function showCode() {
   svg.setAttribute('viewBox', `-4 -4 ${size + 8} ${size + 8}`)
   svg.setAttribute('shape-rendering', 'crispEdges')
   svg.setAttribute('role', 'img')
-  svg.setAttribute('aria-label', 'QR code with the pairing code')
+  svg.setAttribute('aria-label', 'QR code')
   const squares = document.createElementNS('http://www.w3.org/2000/svg', 'path')
   squares.setAttribute('d', path)
   svg.append(squares)
+  return svg
+}
+
+async function showCode(title, text, code) {
+  const qr = await drawQr(code)
   const close = showBox(
-    h('h2', {}, 'Add phone'),
-    h('p', {}, 'In the app: menu, Sync, Scan. Whoever has this code can read your notes.'),
-    svg,
+    h('h2', {}, title),
+    h('p', {}, text),
+    qr,
     h('div', { className: 'actions' },
       button('Copy code', async () => {
-        await navigator.clipboard.writeText(link.code)
+        await navigator.clipboard.writeText(code)
         showMessage('Copied')
       }),
       button('Close', () => close(), 'primary')))
+}
+
+// Sharing one note with someone else
+
+// Resolves to whether the note is to be shared
+export async function askToShare() {
+  if (!link) {
+    if (await ask({ title: 'Share', text: 'Shared notes go through your server. Set up sync first.', action: 'Set up' })) {
+      showConnect()
+    }
+    return false
+  }
+  const text = 'Whoever gets the code can read and change this note, but no other. Pin, tags and bin stay your own. They also need the app or the extension, with a pairing code of their own.'
+  return await ask({ title: 'Share this note?', text, action: 'Share' }) !== null
+}
+
+export async function showShareCode(engine, id) {
+  if (!link) {
+    showConnect()
+    return
+  }
+  const { server } = await readCode(PAIRING, link.code)
+  await showCode('Share', 'The other person chooses “Add shared note” in the menu and pastes or scans this.', await makeCode(SHARING, server, engine.shareKey(id)))
+}
+
+export async function addShared(engine) {
+  if (!link) {
+    showConnect()
+    return
+  }
+  const text = await ask({ title: 'Add shared note', text: 'Paste the code you got.', action: 'Add', input: 'text' })
+  if (text === null) {
+    return
+  }
+  const code = await readCode(SHARING, text)
+  if (!code) {
+    showMessage(await readCode(PAIRING, text) ? 'This is a pairing code, not the code of a shared note' : 'This code is not complete')
+    return
+  }
+  if (code.server !== (await readCode(PAIRING, link.code)).server) {
+    showMessage('This note is on another server')
+    return
+  }
+  const share = await engine.joinShare(code.vaultKey)
+  await tellBackground('sync')
+  await engine.load()
+  await read()
+  showMessage(engine.sharedNotes(share).length > 0 ? 'Shared note added' : status?.problem ? describe() : 'Nothing has arrived for this code yet')
 }
