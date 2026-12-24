@@ -38,6 +38,8 @@ import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -252,10 +254,8 @@ class ScreensTest {
 
         // With a server that answers
         val sync = Sync(notes, app, MainScope(), FakeServer())
-        var result: Result<Boolean>? = null
-        rule.runOnIdle { MainScope().launch { result = runCatching { sync.connect(makeCode("http://localhost:9")) } } }
-        rule.waitUntil(10_000) { result != null }
-        assertEquals(true, result!!.getOrThrow())
+        // Not through the looper of the main thread, which only goes on here when the test asks for something on the screen
+        assertTrue(rule.runOnUiThread { runBlocking { withTimeout(10_000) { sync.connect(makeCode("http://localhost:9")) } } })
         assertEquals(null, sync.status.problem)
         rule.runOnUiThread {
             rule.activity.setContent { NotesTheme(false) { NotesScreens(notes, sync, null, {}, false) {} } }
