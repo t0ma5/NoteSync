@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -81,7 +82,7 @@ fun ScanBox(onClose: () -> Unit, onCode: (String) -> Unit) {
         camera.setImageAnalysisAnalyzer(worker) { image ->
             val code = image.use { it.readQrCode() }
             if (code != null) {
-                context.mainExecutor.execute {
+                ContextCompat.getMainExecutor(context).execute {
                     if (!isDone) {
                         isDone = true
                         found(code)
