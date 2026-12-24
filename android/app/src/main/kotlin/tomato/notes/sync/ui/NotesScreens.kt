@@ -81,6 +81,8 @@ fun NotesScreens(notes: Notes?, sync: Sync?, light: Boolean, onLight: (Boolean) 
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var isNew by rememberSaveable { mutableStateOf(false) }
     var showSync by rememberSaveable { mutableStateOf(false) }
+    var addShared by rememberSaveable { mutableStateOf(false) }
+    var shareId by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val host = remember { SnackbarHostState() }
     val undo = stringResource(R.string.undo)
@@ -95,15 +97,30 @@ fun NotesScreens(notes: Notes?, sync: Sync?, light: Boolean, onLight: (Boolean) 
             val note = openId?.let(notes::get)?.takeIf { it.number("trashed") == 0L }
             if (note == null) {
                 val files = rememberBackupFiles(notes, messages)
-                ListScreen(notes, listState, messages, files, stateOf(sync), { showSync = true }, light, onLight) { id, new ->
+                ListScreen(notes, listState, messages, files, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, light, onLight) { id, new ->
                     openId = id
                     isNew = new
                 }
             } else {
-                NoteScreen(notes, note, isNew, messages) { openId = null }
+                NoteScreen(notes, note, isNew, messages, { shareId = note.id }) { openId = null }
             }
             if (showSync) {
                 SyncBox(sync, scope, messages) { showSync = false }
+            }
+            if (addShared) {
+                AddSharedBox(sync, scope, messages) { addShared = false }
+            }
+            shareId?.let { id ->
+                val setUp = {
+                    shareId = null
+                    showSync = true
+                }
+                val shared = { newId: String ->
+                    isNew = false
+                    openId = newId
+                    shareId = newId
+                }
+                ShareBox(notes, sync, id, messages, setUp, shared) { shareId = null }
             }
             SnackbarHost(host, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)))
         }
@@ -201,5 +218,5 @@ private fun PasswordQuestion(onCancel: () -> Unit, onPassword: (String) -> Unit)
 }
 
 @Composable
-fun DeleteQuestion(@PluralsRes text: Int, count: Int, onCancel: () -> Unit, onDelete: () -> Unit) =
-    Question(stringResource(R.string.delete_forever), pluralStringResource(text, count, count), stringResource(R.string.delete), onCancel, onDelete)
+fun DeleteQuestion(@PluralsRes text: Int, count: Int, onCancel: () -> Unit, extra: String = "", onDelete: () -> Unit) =
+    Question(stringResource(R.string.delete_forever), "${pluralStringResource(text, count, count)} $extra".trim(), stringResource(R.string.delete), onCancel, onDelete)

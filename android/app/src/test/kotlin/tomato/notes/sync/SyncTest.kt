@@ -27,21 +27,26 @@ import org.junit.Test
 import tomato.notes.sync.data.CHECKLIST
 import tomato.notes.sync.data.Clock
 import tomato.notes.sync.data.Http
+import tomato.notes.sync.data.Joined
 import tomato.notes.sync.data.Keys
 import tomato.notes.sync.data.LinkStore
 import tomato.notes.sync.data.Notes
+import tomato.notes.sync.data.PAIRING
 import tomato.notes.sync.data.Pairing
 import tomato.notes.sync.data.Problem
 import tomato.notes.sync.data.Record
 import tomato.notes.sync.data.RefusedException
+import tomato.notes.sync.data.SHARING
 import tomato.notes.sync.data.Sync
 import tomato.notes.sync.data.SyncStatus
 import tomato.notes.sync.data.TEXT
 import tomato.notes.sync.data.Transport
 import tomato.notes.sync.data.importBackup
+import tomato.notes.sync.data.makeCode
+import tomato.notes.sync.data.makeBackup
 import tomato.notes.sync.data.mergeText
 import tomato.notes.sync.data.newDeviceId
-import tomato.notes.sync.data.readPairingCode
+import tomato.notes.sync.data.readCode
 import tomato.notes.sync.data.toHex
 
 fun makeCode(server: String, key: ByteArray = ByteArray(32) { it.toByte() }): String {
@@ -50,26 +55,31 @@ fun makeCode(server: String, key: ByteArray = ByteArray(32) { it.toByte() }): St
     return "$text.${java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).copyOf(4).toHex()}"
 }
 
-// Does what worker/src/store.js does, in memory
+// Does what worker/src/ does, in memory
 private class FakeServer : Transport {
-    var epoch = "one"
+    private class Vault(var epoch: String = "one") {
+        val stored = mutableMapOf<String, Pair<Long, String>>()
+        var seq = 0L
+    }
+
+    private val vaults = mutableMapOf<String, Vault>()
+    val refused = mutableSetOf<String>()
     var requests = 0
     var failure: IOException? = null
     var loseAnswers = 0
     var beforeAnswer: () -> Unit = {}
-    private val stored = mutableMapOf<String, Pair<Long, String>>()
-    private var seq = 0L
 
-    fun reset() {
-        epoch += "+"
-        stored.clear()
-        seq = 0
-    }
+    fun reset() = vaults.replaceAll { _, old -> Vault(old.epoch + "+") }
 
     override suspend fun send(pairing: Pairing, keys: Keys, body: String): String {
         failure?.let { throw it }
         requests++
-        val answer = answer(Json.parseToJsonElement(body).jsonObject)
+        val request = Json.parseToJsonElement(body).jsonObject
+        val shares = request["shares"]?.jsonArray.orEmpty().map { it.jsonObject }.map { share ->
+            val vault = share.getValue("vault").jsonPrimitive.content
+            if (vault in refused) JsonObject(mapOf("refused" to JsonPrimitive(true))) else answer(vault, share)
+        }
+        val answer = JsonObject(answer(keys.vault, request) + ("shares" to JsonArray(shares))).toString()
         if (loseAnswers > 0) {
             loseAnswers--
             throw IOException("connection lost")
@@ -78,14 +88,16 @@ private class FakeServer : Transport {
         return answer
     }
 
-    private fun answer(request: JsonObject): String {
+    private fun answer(name: String, request: JsonObject): JsonObject {
         fun change(id: String, number: Long, data: String? = null) =
             JsonObject(listOfNotNull("id" to JsonPrimitive(id), "seq" to JsonPrimitive(number), data?.let { "data" to JsonPrimitive(it) }).toMap())
 
+        val vault = vaults.getOrPut(name) { Vault() }
+        val stored = vault.stored
         val changed = mutableListOf<JsonObject>()
         val accepted = mutableListOf<JsonObject>()
         val rejected = mutableListOf<JsonPrimitive>()
-        val known = request.getValue("epoch").jsonPrimitive.contentOrNull == epoch
+        val known = request.getValue("epoch").jsonPrimitive.contentOrNull == vault.epoch
         var cursor = 0L
         var more = false
         if (known) {
@@ -99,17 +111,17 @@ private class FakeServer : Transport {
                     rejected += JsonPrimitive(id)
                     continue
                 }
-                stored[id] = ++seq to push.getValue("data").jsonPrimitive.content
-                accepted += change(id, seq)
+                stored[id] = ++vault.seq to push.getValue("data").jsonPrimitive.content
+                accepted += change(id, vault.seq)
             }
-            cursor = if (more) news[PAGE - 1].value.first else seq
+            cursor = if (more) news[PAGE - 1].value.first else vault.seq
         }
         return JsonObject(
             mapOf(
-                "epoch" to JsonPrimitive(epoch), "cursor" to JsonPrimitive(cursor), "more" to JsonPrimitive(more),
+                "epoch" to JsonPrimitive(vault.epoch), "cursor" to JsonPrimitive(cursor), "more" to JsonPrimitive(more),
                 "accepted" to JsonArray(accepted), "rejected" to JsonArray(rejected), "changed" to JsonArray(changed),
             )
-        ).toString()
+        )
     }
 
     private companion object {
@@ -135,6 +147,7 @@ private class Device(transport: Transport, scope: CoroutineScope = CoroutineScop
 }
 
 private val CODE = makeCode("https://notes.example.com")
+private val FRIEND_CODE = makeCode("https://notes.example.com", ByteArray(32) { 7 })
 
 class SyncTest {
     private val server = FakeServer()
@@ -168,9 +181,12 @@ class SyncTest {
         fun value(name: String) = vectors.getValue(name).jsonPrimitive.content
         fun bytes(name: String) = value(name).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
-        val pairing = readPairingCode(" ${value("pairingCode")}\n")!!
+        val pairing = readCode(PAIRING, " ${value("pairingCode")}\n")!!
         assertEquals("https://notes.example.com", pairing.server)
         assertArrayEquals(bytes("vaultKeyHex"), pairing.vaultKey)
+        assertArrayEquals(bytes("vaultKeyHex"), readCode(SHARING, value("sharingCode"))!!.vaultKey)
+        assertEquals(value("sharingCode"), makeCode(SHARING, pairing.server, pairing.vaultKey))
+        assertNull(readCode(SHARING, value("pairingCode")))
         val keys = Keys(pairing.vaultKey)
         assertEquals(value("token") to value("vault"), keys.token to keys.vault)
         val record = Record.fromJson(Json.parseToJsonElement(value("recordJson")))
@@ -186,9 +202,9 @@ class SyncTest {
     fun `wrong pairing codes are refused`() {
         val wrong = listOf("", "TN1", CODE.dropLast(1), CODE.replace("TN1", "TN2"), CODE.replaceFirst("AAEC", "AAED"), makeCode("http://notes.example.com"), makeCode("notes"), makeCode("https://a.fi", ByteArray(31)))
         for (code in wrong) {
-            assertNull(code, readPairingCode(code))
+            assertNull(code, readCode(PAIRING, code))
         }
-        assertEquals("http://localhost:8080", readPairingCode(makeCode("http://localhost:8080"))?.server)
+        assertEquals("http://localhost:8080", readCode(PAIRING, makeCode("http://localhost:8080"))?.server)
         assertFalse(runBlocking { phone.sync.connect("TN1.x") })
         assertFalse(phone.sync.isLinked)
     }
@@ -364,6 +380,109 @@ class SyncTest {
         assertEquals(1, server.requests - requests)
     }
 
+    private val friend = Device(server)
+
+    // Shares a list of the PC with a friend, who has a vault of their own. Returns its id.
+    private suspend fun share(): String {
+        connect()
+        friend.sync.connect(FRIEND_CODE)
+        val list = pc.notes.addNote(CHECKLIST, "home")
+        pc.notes.update(list, "title" to "Shopping", "pinned" to true)
+        pc.notes.addRows(list, "Milk")
+        pc.addText("private")
+        syncAll()
+        val id = pc.notes.shareNote(list)
+        assertNull(pc.notes.get(list))
+        syncAll()
+        assertEquals(Joined.ADDED, friend.sync.join(pc.sync.shareCode(id)!!))
+        return id
+    }
+
+    private suspend fun syncGroup() {
+        syncAll()
+        friend.sync.sync()
+        syncAll()
+        friend.sync.sync()
+        assertNull(friend.sync.status.problem)
+    }
+
+    @Test
+    fun `a friend sees the shared note and nothing else`() = runBlocking {
+        val id = share()
+        assertEquals(listOf("Shopping"), friend.notes.list().map { it.text("title") })
+        assertFalse(friend.memory.saved.values.toString().let { "private" in it || "home" in it })
+        friend.notes.update(friend.notes.rows(id).single().id, "done" to true)
+        friend.notes.addRows(id, "Eggs")
+        friend.notes.update(id, "tags" to listOf("theirs"), "title" to "Groceries")
+        syncGroup()
+        for (device in listOf(pc, phone, friend)) {
+            assertEquals(listOf("Milk" to true, "Eggs" to false), device.notes.rows(id).map { it.text("text") to it.flag("done") })
+            assertEquals("Groceries", device.notes.get(id)!!.text("title"))
+            assertTrue(device.notes.isShared(id))
+        }
+        assertEquals(listOf("home") to true, phone.notes.get(id)!!.run { list("tags") to flag("pinned") })
+        assertEquals(listOf("theirs") to false, friend.notes.get(id)!!.run { list("tags") to flag("pinned") })
+        // A row that is deleted and brought back stays in the shared note
+        val bringBack = friend.notes.deleteRow(friend.notes.rows(id).last().id)
+        bringBack()
+        syncGroup()
+        assertEquals(listOf("Milk", "Eggs"), phone.notes.rows(id).map { it.text("text") })
+        // Everything is there after a restart
+        val restarted = Notes(friend.memory.saved.values.toList(), Clock(newDeviceId()), Memory(), friend.memory.sync!!)
+        assertEquals(friend.notes.list(), restarted.list())
+    }
+
+    @Test
+    fun `deleting a shared note only leaves it, and the code brings it back`() = runBlocking {
+        val id = share()
+        val code = pc.sync.shareCode(id)!!
+        pc.notes.update(id, "trashed" to 5)
+        pc.notes.delete(listOf(id))
+        syncGroup()
+        assertTrue(pc.notes.get(id) == null && phone.notes.get(id) == null)
+        assertFalse("Shopping" in phone.memory.saved.values.toString())
+        assertEquals(listOf("Shopping"), friend.notes.list().map { it.text("title") })
+        assertEquals(Joined.ADDED, phone.sync.join(code))
+        syncGroup()
+        assertEquals(listOf("Milk"), pc.notes.rows(id).map { it.text("text") })
+    }
+
+    @Test
+    fun `wrong codes and refused shares hold nothing up`() = runBlocking {
+        val id = share()
+        assertEquals(Joined.PAIRING_CODE, friend.sync.join(CODE))
+        assertEquals(Joined.INCOMPLETE, friend.sync.join("TNS1.x"))
+        assertEquals(Joined.OTHER_SERVER, friend.sync.join(makeCode(SHARING, "https://other.example.com", ByteArray(32))))
+        assertEquals(Joined.NOT_YET, friend.sync.join(makeCode(SHARING, "https://notes.example.com", ByteArray(32))))
+        server.refused += Keys(pc.notes.shareKey(id)!!).vault
+        pc.notes.update(id, "title" to "waits")
+        pc.addText("goes out")
+        pc.sync.sync()
+        assertEquals(Problem.SHARE_REFUSED, pc.sync.status.problem)
+        phone.sync.sync()
+        assertTrue("goes out" in phone.bodies())
+    }
+
+    @Test
+    fun `many shared notes are one request, and the server can lose everything`() = runBlocking {
+        share()
+        repeat(45) { pc.notes.shareNote(pc.addText("n$it")) }
+        syncGroup()
+        assertEquals(47, phone.notes.list().size)
+        server.reset()
+        syncGroup()
+        assertEquals(47 to 1, phone.notes.list().size to friend.notes.list().size)
+        val requests = server.requests
+        friend.sync.sync()
+        assertEquals(1, server.requests - requests)
+        // A backup keeps them shared
+        val fresh = Device(server)
+        assertEquals(47, importBackup(fresh.notes, makeBackup(pc.notes)))
+        assertEquals(0, importBackup(pc.notes, makeBackup(pc.notes)))
+        fresh.sync.connect(CODE)
+        assertEquals(47, fresh.notes.list().size)
+    }
+
     // Run by tools/cross-check.mjs, which plays the PC with the code of the extension and starts the real Worker
     @Test
     fun `the phone and the PC through the real server`() = runBlocking {
@@ -371,7 +490,7 @@ class SyncTest {
         assumeTrue(code.isNotEmpty())
         val device = Device(Http)
         val wrong = Device(Http)
-        wrong.sync.connect(makeCode(readPairingCode(code)!!.server))
+        wrong.sync.connect(makeCode(readCode(PAIRING, code)!!.server))
         assertEquals(Problem.REFUSED, wrong.sync.status.problem)
 
         assertTrue(device.sync.connect(code))
@@ -387,5 +506,20 @@ class SyncTest {
         device.sync.sync()
         assertNull(device.sync.status.problem)
         assertTrue(device.notes.unsent().isEmpty())
+        val party = device.notes.list().single { it.text("title") == "Party" }
+        assertTrue(device.notes.isShared(party.id) && party.list("tags") == listOf("mine"))
+
+        // Someone else, who only got the code of that note
+        val other = Device(Http)
+        other.sync.connect(System.getenv("FRIEND_CODE"))
+        assertEquals(Joined.ADDED, other.sync.join(System.getenv("SHARING_CODE")))
+        assertEquals(listOf("Party"), other.notes.list().map { it.text("title") })
+        assertEquals(listOf("Cake"), other.notes.rows(party.id).map { it.text("text") })
+        other.notes.addRows(party.id, "From the friend")
+        other.notes.update(other.notes.rows(party.id).first().id, "done" to true)
+        other.sync.sync()
+        assertNull(other.sync.status.problem)
+        device.sync.sync()
+        assertEquals(listOf("Cake", "From the friend"), device.notes.rows(party.id).map { it.text("text") })
     }
 }

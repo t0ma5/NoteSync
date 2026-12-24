@@ -213,6 +213,30 @@ class ScreensTest {
     }
 
     @Test
+    fun `sharing a note`() {
+        fill()
+        rule.runOnIdle { MainScope().launch { app.sync!!.connect(makeCode("http://localhost:9")) } }
+        rule.waitUntil(10_000) { app.sync!!.status.problem == Problem.OFFLINE }
+        rule.onNodeWithText("Work").performClick()
+        rule.onNodeWithContentDescription("Add a row").performTextInput("Half typed")
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Share").performClick()
+        rule.onNodeWithText("Share this note?").assertIsDisplayed()
+        picture("share-question")
+        rule.onNodeWithText("SHARE").performClick()
+        rule.onNodeWithText("COPY CODE").assertIsDisplayed()
+        picture("share-code")
+        rule.onNodeWithText("CLOSE").performClick()
+        // Still open, although it has a new id
+        rule.onNodeWithText("Half typed").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("SHARED · 5 OPEN").assertIsDisplayed()
+        picture("shared")
+        assertEquals(6, notes.list().size)
+        rule.waitUntil(5_000) { Database(app).use { it.load() }.toSet() == notes.allEntries().toSet() }
+    }
+
+    @Test
     fun `a very long note is read back`() {
         val text = "ğ🍅 long ".repeat(300_000)
         rule.runOnIdle { notes.adopt(listOf(Record("0123456789abcdefghij", "note").with(mapOf("type" to TEXT, "body" to text, "trashed" to 1), Clock("device01")))) }
@@ -225,8 +249,16 @@ class ScreensTest {
         rule.waitUntil(5_000) { Database(app).use { it.syncState() } == SyncState("an epoch", 0) }
         rule.runOnIdle { notes.applySync(emptyList(), listOf(notes.get(id)!! to 7L), 7) }
         rule.waitUntil(5_000) { Database(app).use { it.syncState() } == SyncState("an epoch", 7) }
-        val entry = Database(app).use { it.load() }.single()
-        assertEquals(7L to false, entry.seq to entry.dirty)
+        // With shared notes, and without them again
+        val shared = rule.runOnIdle { notes.shareNote(id).also { notes.startOver("shared epoch", notes.shares().keys.single()) } }
+        rule.waitUntil(5_000) { Database(app).use { it.syncState() }.shares.values.toList() == listOf(SyncState("shared epoch", 0)) }
+        rule.runOnIdle {
+            notes.delete(listOf(shared))
+            notes.forgetLeft()
+        }
+        rule.waitUntil(5_000) { Database(app).use { it.syncState().shares.isEmpty() && it.load().none { entry -> entry.space != null } } }
+        rule.runOnIdle { notes.applySync(emptyList(), emptyList(), 7) }
+        assertEquals(notes.allEntries().toSet(), Database(app).use { it.load() }.toSet())
     }
 
     @Test

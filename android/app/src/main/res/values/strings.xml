@@ -100,6 +100,26 @@
     <string name="sync_refused">The server refused this code.</string>
     <string name="sync_unreadable">Some notes on the server can’t be read with this code.</string>
     <string name="sync_too_long">A note is too long to sync (about 1 MB is the most). Everything else is synced.</string>
+    <string name="share_refused">The server refused a shared note. Everything else is synced.</string>
     <string name="offline">Offline</string>
     <string name="not_synced">Not synced</string>
+
+    <string name="share">Share</string>
+    <string name="shared">Shared</string>
+    <string name="share_needs_sync">Shared notes go through your server. Set up sync first.</string>
+    <string name="set_up">Set up</string>
+    <string name="share_question">Share this note?</string>
+    <string name="share_text">Whoever gets the code can read and change this note, but no other. Pin, tags and bin stay your own. They also need the app or the extension, with a pairing code of their own.</string>
+    <string name="share_code_text">Send the code to the other person. They choose “Add shared note” in the menu and paste it.</string>
+    <string name="copy_code">Copy code</string>
+    <string name="send_code">Send</string>
+    <string name="nothing_to_share">There is nothing to share yet</string>
+    <string name="add_shared">Add shared note</string>
+    <string name="add_shared_intro">Scan the code you got, or paste it here.</string>
+    <string name="shared_code">Code</string>
+    <string name="code_is_pairing">This is a pairing code, not the code of a shared note</string>
+    <string name="other_server">This note is on another server</string>
+    <string name="shared_not_yet">Nothing has arrived for this code yet</string>
+    <string name="shared_added">Shared note added</string>
+    <string name="shared_stays">Shared notes stay with the others.</string>
 </resources>

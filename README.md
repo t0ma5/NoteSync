@@ -20,10 +20,15 @@ Notes stay in the browser until sync is set up, so removing the extension delete
 
 ## Deploy the server
 
-1. `node tools/new-vault.mjs https://<address>` makes the pairing code and the server's secrets, in `.tools/`.
+1. `node tools/new-vault.mjs https://<address> <name>` makes a pairing code for one person and the server's secret, in
+   `.tools/`. Once for each person: everyone has notes of their own. To remove someone, delete them from
+   `.tools/people.json` and `secrets.json` and deploy again.
 2. In `worker/`: `npx wrangler deploy --domain <address without https://> --secrets-file ../.tools/secrets.json`.
    The address is not in `wrangler.jsonc`, because this repository is public.
 3. In the extension: menu → Sync, paste the code. Then Add phone, and scan it with the app.
+
+To share one note, choose Share in its menu and give the other person that code. A pairing code is for your own
+devices only.
 
 Keep the pairing code somewhere safe: whoever has it can read the notes, and without it a new device can't join.
 

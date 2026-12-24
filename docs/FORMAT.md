@@ -34,9 +34,25 @@ Unknown fields and kinds are kept and sent on unchanged, so an older app can't d
 |---|---|
 | `note` | `type` (`text`, `checklist`, `counter`), `title`, `body` (Markdown, text notes only), `tags` (list), `pinned`, `order`, `created`, `trashed` (time in ms, 0 = not in the bin), `readOnly`, `conflictOf` (id of the note this is a second version of) |
 | `item` | `note` (id of its note), `text`, `done`, `count`, `order`, `created` |
+| `share` | `key` (key of a shared note, base64url, empty = left), and the person's own `pinned`, `order`, `tags`, `trashed`, `readOnly` for it |
 | any | `gone` (`true` = deleted for good; every other field is dropped) |
 
 `order` is a text key compared by character code, ties by `id`. Moving a row changes only that row.
+
+## Shared notes
+
+Everyone has a vault of their own. A shared note lies in one more vault, with its rows and nothing else, and with a key of
+its own. Its code is like a pairing code, but starts with `TNS1`.
+
+- Each person keeps the key in a `share` record in their own vault, so all their devices get it. The id of that record is
+  the first 20 characters of the shared vault's id: whoever joins twice, or on two devices, joins once.
+- `pinned`, `order`, `tags`, `trashed` and `readOnly` of the note are not in the shared vault. Each person has them in
+  their `share` record.
+- Sharing moves a note: the note and its rows get new ids in the shared vault, the old ones become `gone`.
+- Deleting a shared note empties `key` in the own `share` record, and the devices forget the note. The others keep it.
+- When both sides changed the same lines of a text, the version that loses becomes a note in the own vault of whoever
+  finds out.
+- Of a shared vault, only `note` and `item` records count, and never one with the id of a record from another vault.
 
 ## Stamps
 
@@ -76,6 +92,11 @@ The server sees: record ids, sizes, the time of changes, and how many there are.
 
 A record has at most 1,500,000 characters of base64 (about 1 MB of text); a device keeps a longer one to itself and
 sends the others. A request has at most 200 records and 8 MB.
+
+Shared vaults go into the same request, as `"shares": [{"vault": "...", "token": "...", "epoch": ..., "since": ..., "push": [...]}]`,
+at most 40; the limits count for the whole request. The answer has `shares` in the same order, each like an answer of its
+own, or `{"refused": true}`. The server only knows the people it was deployed for. Any of them can start a shared vault by
+using it; its first token stays the right one.
 
 `epoch` identifies the server's database. If it differs from the one the device knows, nothing was stored: the database is a new
 one, and the device sends everything again.

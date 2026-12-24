@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
 
 private const val FORMAT = "tomato-notes-sync"
 private const val TOMATO_PREFIX = "ENC3:"
@@ -26,7 +27,7 @@ private val STAMP = Regex("[0-9a-z]{21}")
 fun needsPassword(text: String) = text.startsWith(TOMATO_PREFIX)
 
 fun makeBackup(notes: Notes): String = JsonObject(
-    mapOf("format" to JsonPrimitive(FORMAT), "version" to JsonPrimitive(1), "records" to JsonArray(notes.allRecords().map { it.toJson() }))
+    mapOf("format" to JsonPrimitive(FORMAT), "version" to JsonPrimitive(1), "records" to JsonArray(notes.allEntries().map { JsonObject(it.record.toJson() + it.space?.let { space -> mapOf("space" to JsonPrimitive(space)) }.orEmpty()) }))
 ).toString()
 
 // Tomato Notes: salt (16) | iv (12) | AES-256-GCM, key from PBKDF2-HMAC-SHA256. Slow on purpose. Null for a wrong password.
@@ -60,8 +61,13 @@ fun importBackup(notes: Notes, text: String): Int? {
     val data = parse(text)
     if (data is JsonObject && data.text("format") == FORMAT) {
         val records = readRecords(data["records"]) ?: return null
-        val changed = notes.adopt(records)
-        return records.filter { it.id in changed }.mapTo(mutableSetOf()) { if (it.kind == "item") it.text("note") else it.id }.size
+        val spaces = (data["records"] as JsonArray).map { it.jsonObject }.mapNotNull { json -> json.text("space")?.let { json.text("id")!! to it } }.toMap()
+        if (!spaces.values.all(ID::matches)) {
+            return null
+        }
+        val changed = notes.adopt(records, spaces)
+        val ids = records.filter { it.id in changed }.mapTo(mutableSetOf()) { if (it.kind == "item") it.text("note") else it.id }
+        return notes.records("note").count { it.id in ids }
     }
     val list = (data as? JsonArray ?: (data as? JsonObject)?.get("notes") as? JsonArray)?.map { it as? JsonObject ?: return null } ?: return null
     if (list.any { it.text("title") == null || it.text("value") == null || it.text("type") !in TYPES }) {

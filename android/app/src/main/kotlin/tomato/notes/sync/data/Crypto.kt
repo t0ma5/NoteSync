@@ -51,15 +51,27 @@ class Keys(vaultKey: ByteArray) {
     }
 }
 
+// PAIRING: all notes of a person, for their own devices. SHARING: one shared note, for someone else.
+const val PAIRING = "TN1"
+const val SHARING = "TNS1"
+
+fun makeCode(kind: String, server: String, vaultKey: ByteArray): String {
+    val encoder = Base64.getUrlEncoder().withoutPadding()
+    val text = "$kind.${encoder.encodeToString(server.toByteArray())}.${encoder.encodeToString(vaultKey)}"
+    return "$text.${checkOf(text)}"
+}
+
+private fun checkOf(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).copyOf(4).toHex()
+
 class Pairing(val server: String, val vaultKey: ByteArray)
 
 // Returns null for anything that isn't a complete, correctly copied code
-fun readPairingCode(code: String): Pairing? {
+fun readCode(kind: String, code: String): Pairing? {
     val parts = code.trim().split('.')
-    if (parts.size != 4 || parts[0] != "TN1") {
+    if (parts.size != 4 || parts[0] != kind) {
         return null
     }
-    val check = MessageDigest.getInstance("SHA-256").digest(parts.take(3).joinToString(".").toByteArray()).copyOf(4).toHex()
+    val check = checkOf(parts.take(3).joinToString("."))
     return try {
         val server = URI(String(Base64.getUrlDecoder().decode(parts[1])))
         val vaultKey = Base64.getUrlDecoder().decode(parts[2])

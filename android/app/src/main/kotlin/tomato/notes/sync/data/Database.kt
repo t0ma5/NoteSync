@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -65,9 +66,15 @@ class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1
     // Tells this device's changes from those of the others
     fun device(): String = getMeta("device") ?: newDeviceId().also { setMeta(writableDatabase, "device", it) }
 
-    fun syncState() = SyncState(getMeta("epoch")?.ifEmpty { null }, getMeta("cursor")?.toLong() ?: 0)
+    fun syncState() = SyncState(
+        getMeta("epoch")?.ifEmpty { null },
+        getMeta("cursor")?.toLong() ?: 0,
+        Json.parseToJsonElement(getMeta("shares") ?: "{}").jsonObject.mapValues { (_, state) ->
+            SyncState(state.jsonArray[0].jsonPrimitive.contentOrNull, state.jsonArray[1].jsonPrimitive.long)
+        },
+    )
 
-    override fun save(entries: List<Entry>, sync: SyncState?) = writer.execute {
+    override fun save(entries: List<Entry>, sync: SyncState?, removed: List<String>) = writer.execute {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -78,7 +85,12 @@ class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1
                 }
                 db.insertWithOnConflict("entries", null, values, SQLiteDatabase.CONFLICT_REPLACE)
             }
+            for (id in removed) {
+                db.delete("entries", "id = ?", arrayOf(id))
+            }
             if (sync != null) {
+                val shares = sync.shares.mapValues { (_, state) -> JsonArray(listOf(JsonPrimitive(state.epoch), JsonPrimitive(state.cursor))) }
+                setMeta(db, "shares", JsonObject(shares).toString())
                 setMeta(db, "epoch", sync.epoch.orEmpty())
                 setMeta(db, "cursor", sync.cursor.toString())
             }
@@ -93,6 +105,7 @@ class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1
             "record" to entry.record.toJson(),
             "seq" to JsonPrimitive(entry.seq),
             "dirty" to JsonPrimitive(entry.dirty),
+            "space" to JsonPrimitive(entry.space),
             "base" to (entry.base?.let { JsonArray(listOf(it.value, JsonPrimitive(it.stamp))) } ?: JsonNull),
         )
     ).toString()
@@ -100,6 +113,10 @@ class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1
     private fun decode(text: String): Entry {
         val json = Json.parseToJsonElement(text).jsonObject
         val base = (json["base"] as? JsonArray)?.let { Field(it[0], it[1].jsonPrimitive.content) }
-        return Entry(Record.fromJson(json.getValue("record")), json.getValue("seq").jsonPrimitive.long, json.getValue("dirty").jsonPrimitive.boolean, base)
+        return Entry(
+            Record.fromJson(json.getValue("record")), json.getValue("seq").jsonPrimitive.long, json.getValue("dirty").jsonPrimitive.boolean, base,
+            // Not there in 0.1.18 and before
+            json["space"]?.jsonPrimitive?.contentOrNull,
+        )
     }
 }

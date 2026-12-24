@@ -49,7 +49,8 @@ const val TOMATO_BACKUP = """{"notes":[
 class Memory : Storage {
     val saved = mutableMapOf<String, Entry>()
     var sync: SyncState? = null
-    override fun save(entries: List<Entry>, sync: SyncState?) {
+    override fun save(entries: List<Entry>, sync: SyncState?, removed: List<String>) {
+        removed.forEach(saved::remove)
         entries.forEach { saved[it.record.id] = it }
         this.sync = sync ?: this.sync
     }

@@ -67,7 +67,7 @@ import tomato.notes.sync.data.Record
 import tomato.notes.sync.data.TEXT
 
 @Composable
-fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, onClose: () -> Unit) {
+fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, onShare: () -> Unit, onClose: () -> Unit) {
     val id = note.id
     val type = note.text("type")
     val readOnly = note.flag("readOnly")
@@ -98,6 +98,14 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, o
         notes.deleteIfEmpty(id)
         onClose()
     }
+    val nothingToShare = stringResource(R.string.nothing_to_share)
+    val share = {
+        saveTags()
+        notes.addRows(id, newRow)
+        newRow = ""
+        val now = notes.get(id)
+        if (now == null || (now.text("title").isEmpty() && now.text("body").isEmpty() && notes.rows(id).isEmpty())) messages.show(nothingToShare) else onShare()
+    }
     BackHandler(onBack = close)
     LaunchedEffect(id) {
         if (isNew && note.text("title").isEmpty()) {
@@ -120,7 +128,7 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, o
                 stringResource(if (pinned) R.string.unpin else R.string.pin),
                 { notes.update(id, "pinned" to !pinned) },
             )
-            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, close)
+            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, share, close)
         }
         LazyColumn(
             Modifier.page().weight(1f),
@@ -190,7 +198,7 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, o
 }
 
 @Composable
-private fun NoteMenu(notes: Notes, id: String, readOnly: Boolean, done: List<Record>, messages: Messages, onDeleteDone: () -> Unit, onClose: () -> Unit) {
+private fun NoteMenu(notes: Notes, id: String, readOnly: Boolean, done: List<Record>, messages: Messages, onDeleteDone: () -> Unit, onShare: () -> Unit, onClose: () -> Unit) {
     val resources = LocalResources.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -202,6 +210,7 @@ private fun NoteMenu(notes: Notes, id: String, readOnly: Boolean, done: List<Rec
                     messages.show(resources.getString(R.string.copied))
                 }
             },
+            Choice(R.string.share, action = onShare),
             Choice(R.string.read_only, readOnly) { notes.update(id, "readOnly" to !readOnly) },
             Choice(R.string.uncheck_all, divider = true) { notes.update(done.map { it.id }, "done" to false) }.takeIf { done.isNotEmpty() && !readOnly },
             Choice(R.string.delete_done, action = onDeleteDone).takeIf { done.isNotEmpty() && !readOnly },

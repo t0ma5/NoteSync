@@ -75,6 +75,7 @@ fun ListScreen(
     files: BackupFiles,
     syncState: String?,
     onSync: () -> Unit,
+    onAddShared: () -> Unit,
     light: Boolean,
     onLight: (Boolean) -> Unit,
     onOpen: (id: String, isNew: Boolean) -> Unit,
@@ -135,6 +136,7 @@ fun ListScreen(
                         listOf(
                             Choice(R.string.bin) { inBin = true },
                             Choice(R.string.sync, action = onSync),
+                            Choice(R.string.add_shared, action = onAddShared),
                             Choice(R.string.import_backup, divider = true, action = files.open),
                             Choice(R.string.save_backup, action = files.save),
                             Choice(R.string.light_theme, light, divider = true) { onLight(!light) },
@@ -179,7 +181,8 @@ fun ListScreen(
     }
 
     if (toDelete.isNotEmpty()) {
-        DeleteQuestion(R.plurals.delete_many, toDelete.size, { toDelete = emptyList() }) {
+        val extra = if (toDelete.any(notes::isShared)) stringResource(R.string.shared_stays) else ""
+        DeleteQuestion(R.plurals.delete_many, toDelete.size, { toDelete = emptyList() }, extra) {
             notes.delete(toDelete)
             // It may offer to undo what is gone now
             messages.clear()
@@ -240,8 +243,12 @@ private fun NameLine(notes: Notes, note: Record) {
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleMedium,
         )
-        if (note.text("type") == CHECKLIST && rows.isNotEmpty()) {
-            Caps(if (open == 0) stringResource(R.string.done) else stringResource(R.string.open_count, open), style = MaterialTheme.typography.labelSmall, color = muted)
+        val info = listOfNotNull(
+            if (notes.isShared(note.id)) stringResource(R.string.shared) else null,
+            if (note.text("type") != CHECKLIST || rows.isEmpty()) null else if (open == 0) stringResource(R.string.done) else stringResource(R.string.open_count, open),
+        )
+        if (info.isNotEmpty()) {
+            Caps(info.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = muted)
         }
     }
 }
