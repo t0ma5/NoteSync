@@ -1,5 +1,6 @@
 package tomato.notes.sync
 
+import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
@@ -39,6 +40,7 @@ import tomato.notes.sync.widget.Look
 import tomato.notes.sync.widget.NoteWidget
 import tomato.notes.sync.widget.WidgetActivity
 import tomato.notes.sync.widget.WidgetSettings
+import tomato.notes.sync.widget.buildWidget
 import tomato.notes.sync.widget.rowsOf
 import tomato.notes.sync.widget.showWidgets
 
@@ -87,6 +89,12 @@ class WidgetTest {
         else -> emptyList()
     }
 
+    // Android fills the list only inside the frame a launcher puts around a widget
+    private fun framed(widget: Int) = AppWidgetHostView(app).apply {
+        setAppWidget(widget, null)
+        updateAppWidget(buildWidget(app, notes, widget))
+    }
+
     // Over something like a wallpaper
     private fun picture(widgets: List<Int>) {
         val (width, height) = 640 to 420
@@ -96,7 +104,7 @@ class WidgetTest {
         canvas.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, image.width.toFloat(), image.height.toFloat(), colors, null, Shader.TileMode.CLAMP) })
         for ((i, widget) in widgets.withIndex()) {
             val frame = FrameLayout(app)
-            frame.addView(shadowOf(manager).getViewFor(widget).also { (it.parent as? ViewGroup)?.removeView(it) })
+            frame.addView(framed(widget))
             repeat(3) {
                 frame.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
                 frame.layout(0, 0, width, height)
@@ -120,7 +128,7 @@ class WidgetTest {
         picture(widgets)
         fun title() = shadowOf(manager).getViewFor(widgets[0]).findViewById<TextView>(R.id.widget_title).text.toString()
         assertEquals("Shopping", title())
-        assertEquals(3, shadowOf(manager).getViewFor(widgets[0]).findViewById<ListView>(R.id.widget_rows).adapter.count)
+        assertEquals(3, framed(widgets[0]).findViewById<ListView>(R.id.widget_rows).adapter.count)
         assertEquals(listOf("Milk", "Coffee, the dark one from the market hall", "Bread"), rowsOf(app, notes, notes.get(list)!!).map { it.text.toString() })
         assertEquals(listOf("Plan", "Train at 9:05", "✓ Tickets", "○ Hotel", "• umbrella"), rowsOf(app, notes, notes.get(text)!!).map { it.text.toString() })
 

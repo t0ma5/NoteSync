@@ -99,7 +99,7 @@ fun showWidgets(context: Context, notes: Notes) {
     }
 }
 
-private fun buildWidget(context: Context, notes: Notes, widget: Int): RemoteViews {
+fun buildWidget(context: Context, notes: Notes, widget: Int): RemoteViews {
     val settings = WidgetSettings(context)
     val views = RemoteViews(context.packageName, R.layout.widget)
     views.setInt(R.id.widget, "setBackgroundResource", settings.look(widget).background)
