@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Tomato Notes",
+  "name": "NoteSync",
   "description": "Your notes and checklists, one click away.",
   "version": "0.3.0",
   "minimum_chrome_version": "125",
@@ -8,6 +8,6 @@
   "permissions": ["unlimitedStorage", "contextMenus", "activeTab", "scripting", "downloads"],
   "optional_host_permissions": ["https://*/*", "http://localhost/*"],
   "background": { "service_worker": "src/background.js", "type": "module" },
-  "action": { "default_title": "Tomato Notes", "default_popup": "app.html?popup" },
+  "action": { "default_title": "NoteSync", "default_popup": "app.html?popup" },
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
 }

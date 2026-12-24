@@ -93,7 +93,7 @@ class NotesApp : Application(), LinkStore {
             return
         }
         val text = makeBackup(notes)
-        if (withContext(Dispatchers.IO) { saveToDownloads(this@NotesApp, "tomato-notes-${LocalDate.now()}.json", text) }) {
+        if (withContext(Dispatchers.IO) { saveToDownloads(this@NotesApp, "notesync-${LocalDate.now()}.json", text) }) {
             settings.edit().putLong("lastBackup", now).apply()
         } else {
             // Not again before the next start

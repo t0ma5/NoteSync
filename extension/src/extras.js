@@ -87,7 +87,7 @@ export async function showVersions(engine, id, onRestored) {
 
 // Backup, once a week, into the folder for downloads
 
-const fileName = () => `tomato-notes-${new Date().toLocaleDateString('sv')}.json`
+const fileName = () => `notesync-${new Date().toLocaleDateString('sv')}.json`
 
 export function saveBackup(engine) {
   const url = backupUrl(engine)
@@ -122,7 +122,7 @@ export async function backupIfDue(engine) {
       }
     })
   })
-  const started = downloads.download({ url: backupUrl(engine), filename: `Tomato Notes/${fileName()}`, conflictAction: 'overwrite', saveAs: false })
+  const started = downloads.download({ url: backupUrl(engine), filename: `NoteSync/${fileName()}`, conflictAction: 'overwrite', saveAs: false })
   try {
     await started
     if (await done) {

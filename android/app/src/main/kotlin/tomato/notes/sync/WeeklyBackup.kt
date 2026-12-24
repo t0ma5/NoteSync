@@ -15,14 +15,14 @@ const val BACKUP_EVERY = 7 * 24 * 60 * 60 * 1000L
 @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.Q)
 val canSaveToDownloads = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
-// Into Download/Tomato Notes, where it stays when the app is removed. Returns whether it worked.
+// Into Download/NoteSync, where it stays when the app is removed. Returns whether it worked.
 @RequiresApi(Build.VERSION_CODES.Q)
 fun saveToDownloads(context: Context, name: String, text: String): Boolean {
     val files = context.contentResolver
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, name)
         put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Tomato Notes")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/NoteSync")
         put(MediaStore.MediaColumns.IS_PENDING, 1)
     }
     return try {

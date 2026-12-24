@@ -1,5 +1,5 @@
 {
-  "name": "tomato-notes-sync",
+  "name": "notesync",
   "private": true,
   "type": "module",
   "scripts": {

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Notes</string>
+    <string name="app_name">NoteSync</string>
 
     <string name="notes">Notes</string>
     <string name="bin">Bin</string>
@@ -168,7 +168,7 @@
     <string name="restored">Restored</string>
 
     <string name="weekly_backup">Weekly backup</string>
-    <string name="weekly_on">Saved once a week in Download, in “Tomato Notes”</string>
+    <string name="weekly_on">Saved once a week in Download, in “NoteSync”</string>
     <string name="weekly_off">Weekly backup is off</string>
     <string name="backup_failed">The weekly backup could not be saved</string>
 </resources>

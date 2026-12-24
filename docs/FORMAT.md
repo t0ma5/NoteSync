@@ -32,9 +32,9 @@ Unknown fields and kinds are kept and sent on unchanged, so an older app can't d
 
 | kind | fields |
 |---|---|
-| `note` | `type` (`text`, `checklist`, `counter`), `title`, `body` (Markdown, text notes only), `tags` (list), `pinned`, `order`, `created`, `trashed` (time in ms, 0 = not in the bin), `readOnly`, `conflictOf` (id of the note this is a second version of) |
+| `note` | `type` (`text`, `checklist`, `counter`), `title`, `body` (Markdown, text notes only), `tags` (list), `pinned`, `order`, `created`, `trashed` (time in ms, 0 = not in the bin), `readOnly`, `remind` (time in ms of a reminder, 0 = none), `conflictOf` (id of the note this is a second version of) |
 | `item` | `note` (id of its note), `text`, `done`, `count`, `order`, `created` |
-| `share` | `key` (key of a shared note, base64url, empty = left), and the person's own `pinned`, `order`, `tags`, `trashed`, `readOnly` for it |
+| `share` | `key` (key of a shared note, base64url, empty = left), and the person's own `pinned`, `order`, `tags`, `trashed`, `readOnly`, `remind` for it; `was` (id the note had before it was shared) |
 | any | `gone` (`true` = deleted for good; every other field is dropped) |
 
 `order` is a text key compared by character code, ties by `id`. Moving a row changes only that row.
@@ -46,7 +46,7 @@ its own. Its code is like a pairing code, but starts with `TNS1`.
 
 - Each person keeps the key in a `share` record in their own vault, so all their devices get it. The id of that record is
   the first 20 characters of the shared vault's id: whoever joins twice, or on two devices, joins once.
-- `pinned`, `order`, `tags`, `trashed` and `readOnly` of the note are not in the shared vault. Each person has them in
+- `pinned`, `order`, `tags`, `trashed`, `readOnly` and `remind` of the note are not in the shared vault. Each person has them in
   their `share` record.
 - Sharing moves a note: the note and its rows get new ids in the shared vault, the old ones become `gone`.
 - Deleting a shared note empties `key` in the own `share` record, and the devices forget the note. The others keep it.

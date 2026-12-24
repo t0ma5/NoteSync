@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "tomato-notes-sync"
+rootProject.name = "NoteSync"
 include(":app")

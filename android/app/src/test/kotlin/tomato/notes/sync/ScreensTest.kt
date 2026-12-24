@@ -311,8 +311,8 @@ class ScreensTest {
         rule.runOnUiThread { app.scope.launch { app.tick() } }
         rule.waitUntil(5_000) { app.getSharedPreferences("settings", 0).getLong("lastBackup", 0) > 0 }
         val file = saved().last()
-        assertEquals("Download/Tomato Notes", file.getAsString("relative_path"))
-        assertTrue(file.getAsString("_display_name").startsWith("tomato-notes-"))
+        assertEquals("Download/NoteSync", file.getAsString("relative_path"))
+        assertTrue(file.getAsString("_display_name").startsWith("notesync-"))
         rule.runOnUiThread { app.scope.launch { app.tick() } }
         rule.waitForIdle()
         assertEquals(before + 1, saved().size)

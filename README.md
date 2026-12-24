@@ -1,4 +1,4 @@
-# Tomato Notes Sync
+# NoteSync
 
 Notes and checklists that sync, encrypted, between an Android app and a browser extension.
 
@@ -57,6 +57,12 @@ devices only.
 
 Keep the pairing code somewhere safe: whoever has it can read the notes, and without it a new device can't join.
 
+## Names that stay
+
+It was called Tomato Notes Sync first. These keep that name, because changing them would cut devices off from their notes:
+the Worker `tomato-notes-sync` (its storage belongs to that name), the app id `tomato.notes.sync`, the word
+`tomato-notes-sync/v1` the keys are made with, the `format` in backups, and the extension's database.
+
 ## Runtime check
 
 `tools/runtime-check.mjs` syncs two devices through the Worker in Cloudflare's runtime on this PC, and
@@ -66,6 +72,18 @@ On Windows ARM the runtime has no version of its own. In `.tools/workerd`, run
 `npm pack @cloudflare/workerd-windows-64@<version of node_modules/workerd>` and unpack it there.
 
 On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's code through the same Worker.
+
+## Extras
+
+- **Share to NoteSync:** in Android, share text or a link from any app to NoteSync and choose a note, or a new one. In the
+  browser, right-click a marked text, a link or a page → Save to NoteSync.
+- **Reminders:** note menu → Remind me. A due one stays on top of the list until it is done. They only show while the
+  notes are open; there are no system notifications.
+- **Older versions:** note menu → Older versions. One is kept when a note is changed again after 10 minutes, or when a
+  lot is deleted at once; up to 20 for each note. Every device keeps its own, they are not synced.
+- **Weekly backup:** a file in the folder for downloads, under `NoteSync`. It can be turned off in the menu. It runs
+  when the notes are opened, and needs Android 10 or later on the phone. The file is not encrypted, and older files are
+  not deleted.
 
 ## Android widget
 

@@ -656,7 +656,7 @@ async function mainMenu() {
     ['Save backup', () => saveBackup(engine)],
     ['Weekly backup', async () => {
       await setBackupOn(!backupOn)
-      showMessage(backupOn ? 'Weekly backup is off' : 'Saved once a week in your downloads, in “Tomato Notes”')
+      showMessage(backupOn ? 'Weekly backup is off' : 'Saved once a week in your downloads, in “NoteSync”')
       await backupIfDue(engine)
     }, backupOn],
     null,

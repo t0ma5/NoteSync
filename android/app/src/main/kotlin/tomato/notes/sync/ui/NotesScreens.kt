@@ -242,7 +242,7 @@ private fun rememberBackupFiles(notes: Notes, messages: Messages): BackupFiles {
         messages.show(resources.getString(if (app.weeklyBackup) R.string.weekly_on else R.string.weekly_off))
     }
     // Any type: file managers often don't know what a .json is
-    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("tomato-notes-${LocalDate.now()}.json") }, app.weeklyBackup.takeIf { canSaveToDownloads }, onWeekly)
+    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("notesync-${LocalDate.now()}.json") }, app.weeklyBackup.takeIf { canSaveToDownloads }, onWeekly)
 }
 
 @Composable
