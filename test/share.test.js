@@ -70,9 +70,12 @@ test('deleting a shared note only leaves it, and the code brings it back', async
   assert.equal(getField(phone.get(id), 'trashed'), 5)
   assert.ok(!getField(friend.get(id), 'trashed'))
   await pc.delete(id)
+  await pc.sync()
+  await phone.sync()
+  assert.ok(!JSON.stringify(phone.state).includes('Shopping'))
   await syncAll()
   assert.deepEqual([titles(pc), titles(phone), titles(friend)], [['Private'], ['Private'], ['Shopping']])
-  // Nothing of it stays on my devices
+  // Nothing of it stays on my devices, after one sync
   assert.ok(!JSON.stringify(phone.state).includes('Shopping'))
   await friend.create('item', { note: id, text: 'Eggs', done: false })
   await phone.joinShare(key)

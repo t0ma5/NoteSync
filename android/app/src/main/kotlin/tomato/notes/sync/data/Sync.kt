@@ -266,6 +266,8 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
                 }
             }
             if (null in settled && !hasUnsent(null) && openShares().isEmpty()) {
+                // Left on another device, as this sync just told
+                notes.forgetLeft()
                 return
             }
         }

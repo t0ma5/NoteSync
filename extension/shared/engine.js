@@ -359,6 +359,8 @@ export class Engine {
       await this.save(changed && [...changed].filter(id => this.state.entries[id]))
 
       if (settled.has('') && !this.#hasUnsent('', tooLong) && this.#openShares(settled, broken, tooLong).length === 0) {
+        // Left on another device, as this sync just told
+        await this.#forgetLeft()
         result.tooLong = tooLong.size
         return result
       }
