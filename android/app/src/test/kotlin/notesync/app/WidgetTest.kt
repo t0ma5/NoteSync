@@ -88,13 +88,13 @@ class WidgetTest {
     // As a launcher shows it. Robolectric's own updateAppWidget() leaves out lists, so this calls Android's code directly.
     private fun framed(widget: Int) = AppWidgetHostView(app).apply { addView(buildWidget(app, notes, widget).apply(app, this)) }
 
-    // Over something like a wallpaper
-    private fun picture(widgets: List<Int>) {
-        val (width, height) = 640 to 420
+    // Over something like a wallpaper, or over nothing
+    private fun picture(widgets: List<Int>, name: String = "widget", height: Int = 420, wallpaper: Boolean = true) {
+        val width = 640
         val image = Bitmap.createBitmap(width + 80, (height + 40) * widgets.size + 40, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(image)
         val colors = intArrayOf(0xFFE8A87C.toInt(), 0xFFC38D9E.toInt(), 0xFF41B3A3.toInt(), 0xFFF5F5F0.toInt())
-        canvas.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, image.width.toFloat(), image.height.toFloat(), colors, null, Shader.TileMode.CLAMP) })
+        if (wallpaper) canvas.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, image.width.toFloat(), image.height.toFloat(), colors, null, Shader.TileMode.CLAMP) })
         for ((i, widget) in widgets.withIndex()) {
             val frame = FrameLayout(app)
             frame.addView(framed(widget))
@@ -108,8 +108,15 @@ class WidgetTest {
             frame.draw(canvas)
             canvas.restore()
         }
-        val file = File(System.getProperty("screenshots")!!, "widget.png").apply { parentFile!!.mkdirs() }
+        val file = File(System.getProperty("screenshots")!!, "$name.png").apply { parentFile!!.mkdirs() }
         file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun `the picture of the README`() {
+        importBackup(notes, DEMO)
+        val list = notes.list().single { it.text("title") == "Shopping" }.id
+        picture(listOf(place(list, Look.GLASS)), "readme-widget", height = 560, wallpaper = false)
     }
 
     @Test

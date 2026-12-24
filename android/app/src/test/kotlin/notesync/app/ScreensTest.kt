@@ -109,6 +109,20 @@ class ScreensTest {
 
     private fun titles() = notes.list().map { it.text("title") }
 
+    // For the README, see tools/readme-pictures.mjs
+    @Test
+    fun `the pictures of the README`() {
+        assertEquals(6, rule.runOnIdle { importBackup(notes, DEMO) })
+        picture("readme-list")
+        rule.onNodeWithText("Shopping").performClick()
+        rule.onNodeWithText("DONE (2)").assertIsDisplayed()
+        picture("readme-checklist")
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Weekend in the north").performClick()
+        rule.onNodeWithText("EDIT").assertIsDisplayed()
+        picture("readme-text")
+    }
+
     @Test
     fun `a new checklist`() {
         rule.onNodeWithText("NO NOTES YET").assertIsDisplayed()

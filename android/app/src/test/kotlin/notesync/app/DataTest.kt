@@ -77,6 +77,9 @@ const val TOMATO_BACKUP = """{"notes":[
 {"id":7,"title":"Broken","value":"[{oops","type":"TYPE_CHECKLIST","path":"","protectionType":-1,"protectionHash":"","sortOrder":4}
 ],"checklistSorting":[null,0,null,null]}"""
 
+// The notes in the pictures of the README
+val DEMO get() = DataTest::class.java.getResource("/demo.notesync")!!.readText()
+
 fun makeBackup(notes: Notes, keys: Keys? = null) = ByteArrayOutputStream().also { Backup(notes).write(it, keys) }.toString("UTF-8")
 
 fun readBackup(notes: Notes, text: String, keys: Keys? = null) = runBlocking { notesync.app.data.importBackup(notes, text.reader().buffered(), keys) }
