@@ -1,8 +1,8 @@
 // A server and devices in memory: the real request checks and the real queries, on Node's own SQLite
 import { DatabaseSync } from 'node:sqlite'
-import { deriveKeys, newVaultKey, sha256, toHex } from '../shared/crypto.js'
-import { Engine, emptyState } from '../shared/engine.js'
-import { Clock, getField, newDeviceId } from '../shared/records.js'
+import { deriveKeys, newVaultKey, sha256, toHex } from '../extension/shared/crypto.js'
+import { Engine, emptyState } from '../extension/shared/engine.js'
+import { Clock, getField, newDeviceId } from '../extension/shared/records.js'
 import { handleRequest } from '../worker/src/handler.js'
 import { createTables, syncRecords } from '../worker/src/store.js'
 

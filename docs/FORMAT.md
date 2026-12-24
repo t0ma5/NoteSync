@@ -1,6 +1,6 @@
 # Sync format, version 1
 
-The extension and the Android app both follow this file. The code in `shared/` is the reference, and
+The extension and the Android app both follow this file. The code in `extension/shared/` is the reference, and
 `test/vectors.json` holds fixed values both must reproduce.
 
 ## Keys

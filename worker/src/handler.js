@@ -1,6 +1,6 @@
 // Checks a request before anything is stored. Only one vault exists: its id and the hash of its token are set at deploy
 // time, so strangers can't create one, and a wrong request never wakes the Durable Object.
-import { sha256, toHex } from '../../shared/crypto.js'
+import { sha256, toHex } from '../../extension/shared/crypto.js'
 
 const MAX_BODY_BYTES = 8_000_000
 const MAX_RECORD_CHARS = 1_500_000

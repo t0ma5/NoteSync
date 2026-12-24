@@ -1,5 +1,6 @@
 // Keeps the local copy and syncs it. The caller provides `send(request)`, which posts to the server and returns its
-// answer or throws, and `save(state)`, which writes the state away. Everything works without a connection; sync() catches up.
+// answer or throws, and `save(ids)`, which writes those entries away (null = all). Everything works without a
+// connection; sync() catches up.
 import { decryptRecord, encryptRecord } from './crypto.js'
 import { getField, isGone, mergeRecords, mergeText, newId, sameRecord, stampDevice, withFields } from './records.js'
 
@@ -8,6 +9,13 @@ const MAX_PUSH_CHARS = 1_500_000
 const MAX_ROUNDS = 200
 
 export const emptyState = () => ({ epoch: null, cursor: 0, entries: {} })
+
+// The same entry from two places on one device, such as two open tabs
+export function mergeEntries(a, b) {
+  const newer = a.seq >= b.seq ? a : b
+  const record = mergeRecords(a.record, b.record)
+  return { ...newer, record, dirty: a.seq === b.seq ? a.dirty || b.dirty : newer.dirty || !sameRecord(record, newer.record) }
+}
 
 // An entry: record, seq (the server's number of the version it is built on, 0 = never sent), dirty (has unsent changes)
 // and base (the body both sides last agreed on, for merging texts)
@@ -32,8 +40,26 @@ export class Engine {
   async create(kind, values) {
     const record = withFields({ id: newId(), kind, f: {} }, values, this.clock)
     this.state.entries[record.id] = { record, seq: 0, dirty: true, base: null }
-    await this.save(this.state)
+    await this.save([record.id])
     return record
+  }
+
+  // Records from a backup: new ones are added, known ones merged. Returns how many changed something.
+  async adopt(records) {
+    const changed = []
+    for (const record of records) {
+      this.clock.observe(record)
+      const entry = this.state.entries[record.id]
+      const merged = entry ? mergeRecords(entry.record, record) : record
+      if (!entry || !sameRecord(merged, entry.record)) {
+        this.state.entries[record.id] = { seq: 0, base: null, ...entry, record: merged, dirty: true }
+        changed.push(record.id)
+      }
+    }
+    if (changed.length > 0) {
+      await this.save(changed)
+    }
+    return changed.length
   }
 
   async update(id, values) {
@@ -45,7 +71,7 @@ export class Engine {
     if (record !== entry.record) {
       entry.record = record
       entry.dirty = true
-      await this.save(this.state)
+      await this.save([id])
     }
   }
 
@@ -77,7 +103,7 @@ export class Engine {
 
       if (answer.epoch !== this.state.epoch) {
         this.#startOver(answer.epoch)
-        await this.save(this.state)
+        await this.save(null)
         continue
       }
 
@@ -91,8 +117,14 @@ export class Engine {
       }
 
       // No await from here to the save: an edit can't slip in between
+      const changed = new Set()
       for (const { seq, record } of received) {
-        result.conflicts += this.#receive(record, seq)
+        const copy = this.#receive(record, seq)
+        changed.add(record.id)
+        if (copy) {
+          changed.add(copy)
+          result.conflicts++
+        }
       }
       for (const { id, seq } of answer.accepted) {
         const entry = this.state.entries[id]
@@ -100,11 +132,12 @@ export class Engine {
         entry.seq = seq
         entry.base = sent.f.body ?? null
         entry.dirty = !sameRecord(entry.record, sent)
+        changed.add(id)
       }
       this.state.cursor = answer.cursor
       result.received += received.length
       result.sent += answer.accepted.length
-      await this.save(this.state)
+      await this.save([...changed])
 
       if (!answer.more && !Object.values(this.state.entries).some(entry => entry.dirty)) {
         return result
@@ -144,16 +177,16 @@ export class Engine {
     }
   }
 
-  // Returns 1 when a text had to be kept twice
+  // Returns the id of the second note when a text had to be kept twice
   #receive(remote, seq) {
     this.clock.observe(remote)
     const entry = this.state.entries[remote.id]
     if (!entry) {
       this.state.entries[remote.id] = { record: remote, seq, dirty: false, base: remote.f.body ?? null }
-      return 0
+      return null
     }
 
-    let conflicts = 0
+    let copy = null
     let merged = mergeRecords(entry.record, remote)
     const mine = entry.record.f.body
     const theirs = remote.f.body
@@ -162,15 +195,14 @@ export class Engine {
       if (text !== null) {
         merged = withFields(merged, { body: text }, this.clock)
       } else {
-        this.#keepSecondVersion(entry.record, remote, merged)
-        conflicts = 1
+        copy = this.#keepSecondVersion(entry.record, remote, merged)
       }
     }
     entry.record = merged
     entry.seq = seq
     entry.base = theirs ?? null
     entry.dirty = !sameRecord(merged, remote)
-    return conflicts
+    return copy
   }
 
   #bothChangedText(entry, mine, theirs) {
@@ -185,5 +217,6 @@ export class Engine {
     const values = Object.fromEntries(Object.entries(loser.f).map(([name, [value]]) => [name, value]))
     const copy = withFields({ id: newId(), kind: 'note', f: {} }, { ...values, conflictOf: local.id }, this.clock)
     this.state.entries[copy.id] = { record: copy, seq: 0, dirty: true, base: null }
+    return copy.id
   }
 }

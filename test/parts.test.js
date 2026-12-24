@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { decryptRecord, deriveKeys, encryptRecord, makePairingCode, newVaultKey, readPairingCode, toHex } from '../shared/crypto.js'
-import { Clock, mergeText, newId, orderBetween } from '../shared/records.js'
+import { decryptRecord, deriveKeys, encryptRecord, makePairingCode, newVaultKey, readPairingCode, toHex } from '../extension/shared/crypto.js'
+import { Clock, mergeText, newId, orderBetween } from '../extension/shared/records.js'
 import { makeServer } from './helpers.js'
 
 test('a record opens only with its key and its id, and not when changed', async () => {

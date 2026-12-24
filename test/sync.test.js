@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { getField, orderBetween } from '../shared/records.js'
+import { getField, orderBetween } from '../extension/shared/records.js'
 import { contents, makeDevice, makeServer } from './helpers.js'
 
 async function pair() {

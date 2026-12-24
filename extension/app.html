@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notes</title>
+  <link rel="icon" href="icons/32.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="theme.js"></script>
+  <script type="module" src="src/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1 id="heading">Notes</h1>
+    <input id="search" type="search" placeholder="Search" aria-label="Search notes" autocomplete="off" spellcheck="false">
+    <button id="new" class="filled" type="button">New</button>
+    <button id="menu" class="icon" type="button" aria-label="Menu"></button>
+  </header>
+  <nav id="chips" aria-label="Filter notes"></nav>
+  <main id="grid"></main>
+  <dialog id="editor" aria-label="Note"></dialog>
+  <dialog id="question"></dialog>
+  <div id="snackbar" role="status"></div>
+  <input id="file" type="file" accept=".json,.txt,application/json,text/plain" hidden>
+</body>
+</html>

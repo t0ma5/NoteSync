@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict'
+import nodeCrypto from 'node:crypto'
+import { test } from 'node:test'
+import { importBackup, makeBackup, needsPassword, openTomatoBackup } from '../extension/src/backup.js'
+import { parseMarkdown } from '../extension/src/markdown.js'
+import { mergeEntries } from '../extension/shared/engine.js'
+import { compareOrder, getField, withFields } from '../extension/shared/records.js'
+import { contents, makeDevice, makeServer } from './helpers.js'
+
+const TOMATO = JSON.stringify({
+  notes: [
+    { id: 5, title: 'Second', value: '# Hi\nthere', type: 'TYPE_TEXT', path: '', protectionType: -1, protectionHash: '', sortOrder: 2, tags: 'home, work' },
+    {
+      id: 4, title: 'Shopping', type: 'TYPE_CHECKLIST', path: '', protectionType: -1, protectionHash: '', sortOrder: 1, pinned: 1,
+      value: '[{"id":0,"dateCreated":10,"title":"Milk","isDone":true},{"id":1,"dateCreated":20,"title":"Bread","isDone":false}]'
+    },
+    { id: 6, title: 'Cups', value: '[{"id":0,"title":"Coffee","count":3}]', type: 'TYPE_COUNTER', path: '', protectionType: -1, protectionHash: '', sortOrder: 3 },
+    { id: 7, title: 'Broken', value: '[{oops', type: 'TYPE_CHECKLIST', path: '', protectionType: -1, protectionHash: '', sortOrder: 4 }
+  ],
+  checklistSorting: [null, 0, null, null]
+})
+
+test('a Tomato Notes backup is imported once', async () => {
+  const device = makeDevice(await makeServer())
+  assert.equal(await importBackup(device, TOMATO), 4)
+  const notes = device.records('note').sort(compareOrder)
+  assert.deepEqual(notes.map(note => [getField(note, 'title'), getField(note, 'type')]),
+    [['Shopping', 'checklist'], ['Second', 'text'], ['Cups', 'counter'], ['Broken', 'text']])
+  assert.equal(getField(notes[0], 'pinned'), true)
+  assert.deepEqual(getField(notes[1], 'tags'), ['home', 'work'])
+  assert.equal(getField(notes[3], 'body'), '[{oops')
+  const rows = device.records('item').filter(item => getField(item, 'note') === notes[0].id).sort(compareOrder)
+  assert.deepEqual(rows.map(row => [getField(row, 'text'), getField(row, 'done')]), [['Milk', true], ['Bread', false]])
+  assert.equal(await importBackup(device, TOMATO), 0)
+})
+
+test('an encrypted Tomato Notes backup opens with its password', async () => {
+  // Written the way NotesEncryptionHelper.kt does it
+  const [salt, iv] = [nodeCrypto.randomBytes(16), nodeCrypto.randomBytes(12)]
+  const cipher = nodeCrypto.createCipheriv('aes-256-gcm', nodeCrypto.pbkdf2Sync('p\u00e4ss', salt, 310000, 32, 'sha256'), iv)
+  const file = 'ENC3:' + Buffer.concat([salt, iv, cipher.update(TOMATO, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64')
+  assert.equal(needsPassword(file), true)
+  assert.equal(await openTomatoBackup(file, 'p\u00e4ss'), TOMATO)
+  assert.equal(await openTomatoBackup(file, 'wrong'), null)
+})
+
+test('a backup of this app comes back complete', async () => {
+  const server = await makeServer()
+  const device = makeDevice(server)
+  await importBackup(device, TOMATO)
+  const backup = makeBackup(device)
+  const other = makeDevice(server)
+  assert.equal(await importBackup(other, backup), 4)
+  assert.deepEqual(contents(other), contents(device))
+  assert.equal(await importBackup(other, backup), 0)
+  for (const wrong of ['', 'hello', '{}', '[1]', '{"format":"tomato-notes-sync","records":[{"id":"x"}]}']) {
+    assert.equal(await importBackup(other, wrong), null, wrong)
+  }
+})
+
+test('two tabs with different copies lose nothing', async () => {
+  const device = makeDevice(await makeServer())
+  const record = await device.create('item', { text: 'a', done: false })
+  const entry = { record, seq: 3, dirty: false, base: null }
+  const one = { ...entry, record: withFields(record, { text: 'b' }, device.clock), dirty: true }
+  const two = { ...entry, record: withFields(record, { done: true }, device.clock), dirty: true }
+  const merged = mergeEntries(one, two)
+  assert.deepEqual([getField(merged.record, 'text'), getField(merged.record, 'done'), merged.dirty], ['b', true, true])
+  // One tab synced meanwhile: its number counts, but the other tab's change still has to be sent
+  const synced = mergeEntries(two, { ...entry, seq: 9 })
+  assert.deepEqual([synced.seq, synced.dirty, getField(synced.record, 'done')], [9, true, true])
+  assert.equal(mergeEntries(entry, { ...entry, seq: 9 }).dirty, false)
+})
+
+test('Markdown', () => {
+  const one = text => parseMarkdown(text)[0]
+  assert.deepEqual(one('## Title ##'), ['h2', {}, 'Title'])
+  assert.deepEqual(one('a **b** *c* ~~d~~ `e*`'), ['p', {}, 'a ', ['strong', {}, 'b'], ' ', ['em', {}, 'c'], ' ', ['s', {}, 'd'], ' ', ['code', {}, 'e*']])
+  assert.deepEqual(one('one\ntwo'), ['p', {}, 'one', ['br', {}], 'two'])
+  assert.deepEqual(one('- a\n  - b\n- [x] c'), ['ul', {}, ['li', {}, 'a', ['ul', {}, ['li', {}, 'b']]],
+    ['li', { class: 'task' }, ['input', { type: 'checkbox', disabled: true, checked: true }], 'c']])
+  assert.deepEqual(one('3. x\n4. y'), ['ol', { start: 3 }, ['li', {}, 'x'], ['li', {}, 'y']])
+  assert.deepEqual(one('```\n<b>\n```'), ['pre', {}, ['code', {}, '<b>']])
+  assert.deepEqual(one('> q'), ['blockquote', {}, ['p', {}, 'q']])
+  assert.deepEqual(one('---'), ['hr', {}])
+  assert.deepEqual(one('snake_case_name 2*3*4 \\*x\\*'), ['p', {}, 'snake_case_name 2', ['em', {}, '3'], '4 ', '*', 'x', '*'])
+  assert.deepEqual(one('see https://a.fi/x_y_z.'), ['p', {}, 'see ', ['a', { href: 'https://a.fi/x_y_z', target: '_blank', rel: 'noreferrer' }, 'https://a.fi/x_y_z'], '.'])
+  assert.deepEqual(one('[x](javascript:alert)'), ['p', {}, '[x](javascript:alert)'])
+  assert.deepEqual(one('<script>x</script>'), ['p', {}, '<script>x</script>'])
+})
+
+test('Markdown reads odd and long texts quickly', () => {
+  const started = Date.now()
+  for (const text of ['*'.repeat(20000), '**a'.repeat(5000), '['.repeat(20000), '- '.repeat(5000), '> '.repeat(300) + 'x', '`'.repeat(9999), 'word '.repeat(40000), '- a\n'.repeat(5000)]) {
+    parseMarkdown(text)
+  }
+  assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`)
+})

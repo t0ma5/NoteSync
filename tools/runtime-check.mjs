@@ -5,9 +5,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
-import { deriveKeys, newVaultKey, sha256, toHex } from '../shared/crypto.js'
-import { Engine } from '../shared/engine.js'
-import { Clock, getField, newDeviceId } from '../shared/records.js'
+import { deriveKeys, newVaultKey, sha256, toHex } from '../extension/shared/crypto.js'
+import { Engine } from '../extension/shared/engine.js'
+import { Clock, getField, newDeviceId } from '../extension/shared/records.js'
 import { contents } from '../test/helpers.js'
 
 const root = join(import.meta.dirname, '..')
@@ -23,7 +23,7 @@ const start = async () => {
   const runtime = new Miniflare(convertV4MiniflareOptions({
     modulesRoot: root,
     // The entry point first, then everything it imports
-    modules: ['worker/src/index.js', 'worker/src/handler.js', 'worker/src/store.js', 'shared/crypto.js']
+    modules: ['worker/src/index.js', 'worker/src/handler.js', 'worker/src/store.js', 'extension/shared/crypto.js']
       .map(file => ({ type: 'ESModule', path: join(root, file) })),
     compatibilityDate: '2026-12-01',
     host: '127.0.0.1',
