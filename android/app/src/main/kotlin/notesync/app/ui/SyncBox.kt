@@ -42,6 +42,9 @@ import notesync.app.R
 import notesync.app.data.Joined
 import notesync.app.data.Notes
 import notesync.app.data.Problem
+import notesync.app.data.Keys
+import notesync.app.data.PAIRING
+import notesync.app.data.readCode
 import notesync.app.data.Sync
 import notesync.app.data.SyncStatus
 
@@ -167,14 +170,44 @@ private fun CodeBox(
     }
 }
 
+// For a backup that was made with another pairing code. onKeys returns whether it was the right one.
+@Composable
+fun BackupCodeBox(scope: CoroutineScope, onClose: () -> Unit, onKeys: suspend (Keys) -> Boolean) =
+    CodeBox(R.string.pairing_code, R.string.backup_code_intro, R.string.import_short, R.string.pairing_code, scope, onClose) { code ->
+        val pairing = readCode(PAIRING, code)
+        when {
+            pairing == null -> R.string.code_incomplete
+            onKeys(Keys(pairing.vaultKey)) -> null
+            else -> R.string.backup_other_code
+        }
+    }
+
 // onShared: gets the new id of the note once it is shared
 @Composable
 fun ShareBox(notes: Notes, sync: Sync, noteId: String, messages: Messages, onSetUp: () -> Unit, onShared: (String) -> Unit, onClose: () -> Unit) {
     val title = stringResource(R.string.share)
     val code = sync.shareCode(noteId)
+    val scope = rememberCoroutineScope()
+    val stillLoading = stringResource(R.string.images_loading)
+    var isBusy by remember { mutableStateOf(false) }
+    val share = {
+        if (!isBusy) {
+            isBusy = true
+            scope.launch {
+                val newIds = notes.copyImages(noteId)
+                if (newIds == null) {
+                    messages.show(stillLoading)
+                    onClose()
+                } else {
+                    onShared(notes.shareNote(noteId, newIds))
+                }
+                isBusy = false
+            }
+        }
+    }
     when {
         !sync.isLinked -> Question(title, stringResource(R.string.share_needs_sync), stringResource(R.string.set_up), onClose, onSetUp)
-        code == null -> Question(stringResource(R.string.share_question), stringResource(R.string.share_text), title, onClose, { onShared(notes.shareNote(noteId)) })
+        code == null -> Question(stringResource(R.string.share_question), stringResource(R.string.share_text), title, onClose, share)
         else -> GiveCodeBox(title, stringResource(R.string.share_code_text), code, messages, onClose)
     }
 }

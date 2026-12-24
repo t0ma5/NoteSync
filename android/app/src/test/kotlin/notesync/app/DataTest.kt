@@ -1,11 +1,14 @@
 package notesync.app
 
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -16,15 +19,20 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import notesync.app.data.Backup
 import notesync.app.data.Block
 import notesync.app.data.CHECKLIST
 import notesync.app.data.COUNTER
 import notesync.app.data.Clock
 import notesync.app.data.Content
 import notesync.app.data.Entry
+import notesync.app.data.ImageFiles
+import notesync.app.data.Imported
 import notesync.app.data.Inline
 import notesync.app.data.Item
+import notesync.app.data.Keys
 import notesync.app.data.Notes
+import notesync.app.data.Prepared
 import notesync.app.data.PAUSE
 import notesync.app.data.Record
 import notesync.app.data.Storage
@@ -32,11 +40,10 @@ import notesync.app.data.SyncState
 import notesync.app.data.TEXT
 import notesync.app.data.Version
 import notesync.app.data.Versions
-import notesync.app.data.importBackup
-import notesync.app.data.makeBackup
 import notesync.app.data.mergeRecords
 import notesync.app.data.needsPassword
 import notesync.app.data.newDeviceId
+import notesync.app.data.newId
 import notesync.app.data.openTomatoBackup
 import notesync.app.data.orderBetween
 import notesync.app.data.parseMarkdown
@@ -50,7 +57,22 @@ const val TOMATO_BACKUP = """{"notes":[
 {"id":7,"title":"Broken","value":"[{oops","type":"TYPE_CHECKLIST","path":"","protectionType":-1,"protectionHash":"","sortOrder":4}
 ],"checklistSorting":[null,0,null,null]}"""
 
+fun makeBackup(notes: Notes, keys: Keys? = null) = ByteArrayOutputStream().also { Backup(notes).write(it, keys) }.toString("UTF-8")
+
+fun readBackup(notes: Notes, text: String, keys: Keys? = null) = runBlocking { notesync.app.data.importBackup(notes, text.reader().buffered(), keys) }
+
+// Null when it is not a backup
+fun importBackup(notes: Notes, text: String): Int? = (readBackup(notes, text) as? Imported.Count)?.notes
+
+fun addImage(notes: Notes, note: String, vararg bytes: Byte): String {
+    val id = newId()
+    notes.images.save(id, bytes)
+    notes.addImage(note, id, Prepared(bytes, "image/png", 4, 3))
+    return id
+}
+
 class Memory : Storage {
+    override val images = ImageFiles(Files.createTempDirectory("images").toFile())
     val saved = mutableMapOf<String, Entry>()
     var sync: SyncState? = null
     val versions = mutableMapOf<String, String>()
@@ -251,9 +273,47 @@ class DataTest {
         assertEquals(4, importBackup(other, backup))
         assertEquals(notes.allRecords().toSet(), other.allRecords().toSet())
         assertEquals(0, importBackup(other, backup))
-        for (wrong in listOf("", "hello", "{}", "[1]", """{"format":"tomato-notes-sync","records":[{"id":"x"}]}""", """{"format":"tomato-notes-sync"}""")) {
+        for (wrong in listOf("", "hello", "{}", "[1]", """{"format":"notesync"}""", "{\"format\":\"notesync\",\"encrypted\":false}\nW10x")) {
             assertNull(wrong, importBackup(other, wrong))
         }
+    }
+
+    @Test
+    fun `a backup is encrypted with the pairing code, and brings images back`() {
+        val note = notes.addNote(TEXT, null)
+        notes.update(note, "title" to "Secret")
+        val image = addImage(notes, note, 1, 2, 3)
+        val keys = Keys(ByteArray(32) { 5 })
+        val backup = makeBackup(notes, keys)
+        assertFalse("Secret" in backup || "Secret" in String(Base64.getDecoder().decode(backup.lines()[1])))
+        val memory = Memory()
+        val other = Notes(emptyList(), Clock("device02"), memory)
+        assertEquals(Imported.Locked, readBackup(other, backup))
+        assertEquals(Imported.Locked, readBackup(other, backup, Keys(ByteArray(32))))
+        assertTrue(other.list().isEmpty())
+        assertEquals(Imported.Count(1), readBackup(other, backup, keys))
+        assertEquals(notes.allRecords().toSet(), other.allRecords().toSet())
+        assertEquals(listOf<Byte>(1, 2, 3), other.images.read(image)!!.toList())
+        assertEquals(listOf(image), other.images.unsent())
+        // Cut off in the middle of the image: the notes are still there
+        val third = Notes(emptyList(), Clock("device03"), Memory())
+        assertEquals(Imported.Count(1), readBackup(third, backup.dropLast(10), keys))
+        assertFalse(third.images.has(image))
+    }
+
+    @Test
+    fun `images go with their note, and their files after that`() {
+        val note = notes.addNote(TEXT, null)
+        val image = addImage(notes, note, 1)
+        notes.deleteIfEmpty(note)
+        assertEquals(listOf(image), notes.imagesOf(note).map { it.id })
+        notes.images.keepOnly(setOf(image))
+        assertTrue(notes.images.has(image))
+        notes.delete(listOf(note))
+        assertNull(notes.get(image))
+        notes.images.keepOnly(emptySet())
+        assertTrue(!notes.images.has(image) && notes.images.unsent().isEmpty())
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { notes.images.file("../../notes.db") }
     }
 
     @Test

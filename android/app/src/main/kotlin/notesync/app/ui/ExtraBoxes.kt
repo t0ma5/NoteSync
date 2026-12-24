@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -167,7 +168,9 @@ fun VersionsBox(notes: Notes, id: String, messages: Messages, onClose: () -> Uni
 // Where to put what another app shared. onChoose(null) = into a new note.
 @Composable
 fun IncomingBox(notes: Notes, incoming: Incoming, onCancel: () -> Unit, onChoose: (String?) -> Unit) {
-    val preview = incoming.text.trim().let { if (it.length > 120) "${it.take(120)}…" else it }
+    val text = incoming.text.trim().let { if (it.length > 120) "${it.take(120)}…" else it }
+    val count = incoming.images.size
+    val preview = listOfNotNull(text.ifEmpty { null }, if (count > 0) pluralStringResource(R.plurals.images, count, count) else null).joinToString("\n")
     ActionBox(stringResource(R.string.add_to), preview, onCancel, listOf(Action(stringResource(R.string.cancel), onClick = onCancel))) {
         val list = listOf(null) + notes.list().filter { !it.flag("readOnly") }
         Choices(list, { note -> Line(if (note == null) "+ ${stringResource(R.string.new_note)}" else nameOf(notes, note).ifEmpty { stringResource(R.string.untitled) }) }, null) { onChoose(it?.id) }

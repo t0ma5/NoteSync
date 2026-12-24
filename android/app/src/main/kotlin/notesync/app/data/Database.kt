@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -22,6 +23,8 @@ private const val PART = 400_000
 
 // One row per record, as JSON. Everything is read once at the start, so there is nothing to query.
 class Database(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1), Storage {
+    override val images = ImageFiles(File(context.filesDir, "images"))
+
     // One thread, so changes are written in the order they were made
     private val writer = Executors.newSingleThreadExecutor()
 

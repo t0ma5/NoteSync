@@ -111,8 +111,9 @@ async function handleImage(request, store, admins, vault, id) {
 }
 
 // store: find(vault) resolves to the hash of a person's token or undefined, change({ add, remove }) changes who is known,
-// sync(vault, access, body) syncs, and image(vault, access, id, data) stores or, with null, reads an image. access is OWN for a person's own vault, which is checked here already, and the
-// hash of the token for a shared one. They resolve to null when that is not the right one.
+// sync(vault, access, body) syncs, and image(vault, access, id, data) stores or, with null, reads an image.
+// access is OWN for a person's own vault, which is checked here already, and the hash of the token for a shared one.
+// The last two resolve to null when that is not the right one.
 export async function handleRequest(request, env, store) {
   const admins = readAdmins(env)
   if (admins.size === 0) {

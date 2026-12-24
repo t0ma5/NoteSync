@@ -39,6 +39,13 @@ private const val MAX_SHARES = 40
 private const val WAIT_AFTER_CHANGE = 2_000L
 private const val TIMEOUT = 30_000
 
+// In one sync. The rest follows a little later, so a new phone with many images is not stopped by the firewall.
+private const val IMAGES_AT_ONCE = 6
+private const val WAIT_FOR_IMAGES = 10_000L
+// An image that can't be sent or got now waits before its next try, longer each time
+private const val FIRST_WAIT = 20_000L
+private const val LONGEST_WAIT = 60 * 60_000L
+
 enum class Problem { OFFLINE, REFUSED, UNREADABLE, TOO_LONG, SHARE_REFUSED }
 
 enum class Joined { ADDED, NOT_YET, INCOMPLETE, PAIRING_CODE, OTHER_SERVER }
@@ -48,32 +55,51 @@ data class SyncStatus(val time: Long? = null, val problem: Problem? = null, val 
 
 class RefusedException : IOException("The server refused the code")
 
-// Sends a request to the server and returns its answer, or throws
+class ImageAnswer(val status: Int, val bytes: ByteArray? = null)
+
 fun interface Transport {
+    // Sends a request to the server and returns its answer, or throws
     suspend fun send(pairing: Pairing, keys: Keys, body: String): String
+
+    // PUT or GET of the file of an image. share: the keys of the shared note it is in, or null.
+    suspend fun image(pairing: Pairing, keys: Keys, method: String, id: String, share: Keys?, bytes: ByteArray? = null): ImageAnswer = ImageAnswer(404)
 }
 
-val Http = Transport { pairing, keys, body ->
-    withContext(Dispatchers.IO) {
-        val connection = URL("${pairing.server}/v1/${keys.vault}/sync").openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = "POST"
-            connection.connectTimeout = TIMEOUT
-            connection.readTimeout = TIMEOUT
-            connection.instanceFollowRedirects = false
-            connection.useCaches = false
-            connection.doOutput = true
-            connection.setRequestProperty("Authorization", "Bearer ${keys.token}")
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.outputStream.use { it.write(body.toByteArray()) }
-            when (val status = connection.responseCode) {
-                200 -> connection.inputStream.use { it.readBytes().decodeToString() }
-                401, 403, 404 -> throw RefusedException()
-                else -> throw IOException("Status $status")
+object Http : Transport {
+    private suspend fun request(pairing: Pairing, keys: Keys, path: String, method: String, headers: Map<String, String>, body: ByteArray?): ImageAnswer =
+        withContext(Dispatchers.IO) {
+            val connection = URL("${pairing.server}/v1/${keys.vault}/$path").openConnection() as HttpURLConnection
+            try {
+                connection.requestMethod = method
+                connection.connectTimeout = TIMEOUT
+                connection.readTimeout = TIMEOUT
+                connection.instanceFollowRedirects = false
+                connection.useCaches = false
+                connection.setRequestProperty("Authorization", "Bearer ${keys.token}")
+                headers.forEach(connection::setRequestProperty)
+                if (body != null) {
+                    connection.doOutput = true
+                    connection.outputStream.use { it.write(body) }
+                }
+                val status = connection.responseCode
+                ImageAnswer(status, if (status == 200) connection.inputStream.use { it.readBytes() } else null)
+            } finally {
+                connection.disconnect()
             }
-        } finally {
-            connection.disconnect()
         }
+
+    override suspend fun send(pairing: Pairing, keys: Keys, body: String): String {
+        val answer = request(pairing, keys, "sync", "POST", mapOf("Content-Type" to "application/json"), body.toByteArray())
+        return when (answer.status) {
+            200 -> answer.bytes!!.decodeToString()
+            401, 403, 404 -> throw RefusedException()
+            else -> throw IOException("Status ${answer.status}")
+        }
+    }
+
+    override suspend fun image(pairing: Pairing, keys: Keys, method: String, id: String, share: Keys?, bytes: ByteArray?): ImageAnswer {
+        val headers = if (share == null) emptyMap() else mapOf("Share" to "${share.vault}.${share.token}")
+        return request(pairing, keys, "image/$id", method, headers + if (bytes == null) emptyMap() else mapOf("Content-Type" to "application/octet-stream"), bytes)
     }
 }
 
@@ -93,6 +119,12 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
 
     private val turn = Mutex()
     private var waiting: Job? = null
+    private var moreImages: Job? = null
+    // Shared vaults, and null for the own one, that turned out to be new on the server
+    private val restarted = mutableSetOf<String?>()
+
+    private class Failure(val wait: Long, val until: Long)
+    private val failures = mutableMapOf<String, Failure>()
 
     init {
         notes.onChange = {
@@ -120,6 +152,9 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         sync()
         return true
     }
+
+    // What backups are encrypted with, or null without a pairing code
+    fun backupKeys(): Keys? = pairing()?.let { Keys(it.vaultKey) }
 
     private fun pairing() = store.code?.let { readCode(PAIRING, it) }
 
@@ -179,10 +214,10 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         val result = Result()
         val problem = try {
             val keys = Keys(pairing.vaultKey)
-            exchange(pairing, keys, result)
+            syncAll(pairing, keys, result)
             store.joined?.let { joined ->
                 notes.deleteDoubles(joined)
-                exchange(pairing, keys, result)
+                syncAll(pairing, keys, result)
                 store.joined = null
             }
             when {
@@ -201,6 +236,13 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         } catch (_: NoSuchElementException) {
             Problem.OFFLINE
         }
+        if (result.imagesLeft) {
+            moreImages?.cancel()
+            moreImages = scope.launch {
+                delay(WAIT_FOR_IMAGES)
+                scope.launch { sync() }
+            }
+        }
         val failed = problem == Problem.OFFLINE || problem == Problem.REFUSED
         show(if (failed) status.copy(problem = problem) else SyncStatus(System.currentTimeMillis(), problem, result.admin))
     }
@@ -216,6 +258,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         var unreadable = 0
         var refused = 0
         var admin = false
+        var imagesLeft = false
         // Record id -> the version of it that is too long to be sent
         val tooLong = mutableMapOf<String, Record>()
     }
@@ -227,7 +270,9 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         fun toJson(): JsonObject {
             val access = if (space == null) emptyMap() else mapOf("vault" to JsonPrimitive(keys.vault), "token" to JsonPrimitive(keys.token))
             val push = pushed.map {
-                JsonObject(mapOf("id" to JsonPrimitive(it.record.id), "base" to JsonPrimitive(it.base), "data" to JsonPrimitive(it.data)))
+                // drop: the server can delete the file of this image
+                val drop = if (it.record.kind == "image" && it.record.isGone) mapOf("drop" to JsonPrimitive(true)) else emptyMap()
+                JsonObject(mapOf("id" to JsonPrimitive(it.record.id), "base" to JsonPrimitive(it.base), "data" to JsonPrimitive(it.data)) + drop)
             }
             return JsonObject(access + mapOf("epoch" to (state.epoch?.let(::JsonPrimitive) ?: JsonNull), "since" to JsonPrimitive(state.cursor), "push" to JsonArray(push)))
         }
@@ -260,6 +305,75 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
                 chars += data.length
             }
         }
+    }
+
+    // The records, and the files of images before and after them
+    private suspend fun syncAll(pairing: Pairing, keys: Keys, result: Result) {
+        val files = notes.images
+        var left = IMAGES_AT_ONCE
+        var isStopped = false
+
+        // work returns the status of the answer
+        suspend fun each(ids: List<String>, work: suspend (id: String, share: Keys?) -> Int) {
+            for (id in ids) {
+                val failure = failures[id]
+                if (left == 0 || isStopped) {
+                    return
+                }
+                if (failure != null && System.currentTimeMillis() < failure.until) {
+                    continue
+                }
+                left--
+                val status = work(id, notes.imageKeys(id))
+                isStopped = status >= 429
+                if (status == 200) {
+                    failures -= id
+                } else {
+                    val wait = ((failure?.wait ?: (FIRST_WAIT / 2)) * 2).coerceAtMost(LONGEST_WAIT)
+                    failures[id] = Failure(wait, System.currentTimeMillis() + wait)
+                }
+            }
+        }
+
+        suspend fun upload(id: String, share: Keys?): Int {
+            val data = withContext(Dispatchers.IO) { files.read(id)?.let { (share ?: keys).encryptBytes("image|$id", it) } } ?: return 404
+            val status = transport.image(pairing, keys, "PUT", id, share, data).status
+            // 413: it will never take it
+            if (status == 200 || status == 413) {
+                withContext(Dispatchers.IO) { files.markSent(id) }
+            }
+            return status
+        }
+
+        suspend fun download(id: String, share: Keys?): Int {
+            val answer = transport.image(pairing, keys, "GET", id, share)
+            val data = answer.bytes?.takeIf { answer.status == 200 } ?: return answer.status
+            try {
+                withContext(Dispatchers.IO) { files.save(id, (share ?: keys).decryptBytes("image|$id", data), sent = true) }
+            } catch (_: GeneralSecurityException) {
+                // Damaged
+                return 422
+            }
+            notes.imagesArrived()
+            return 200
+        }
+
+        suspend fun unsent() = withContext(Dispatchers.IO) { files.unsent() }.filter { notes.get(it) != null }
+
+        // Files first, so the others find them as soon as they hear about the image. Before the first sync with a server it
+        // is not clear yet whether it is a new one.
+        each(unsent().filter { notes.stateOf(notes.spaceOf(it)).epoch != null }, ::upload)
+        restarted.clear()
+        exchange(pairing, keys, result)
+
+        val images = notes.allImages().map { it.id }
+        val (here, missing) = withContext(Dispatchers.IO) { images.partition(files::has) }
+        // A new server, or a new code: it has none of them
+        val again = here.filter { notes.spaceOf(it) in restarted }
+        withContext(Dispatchers.IO) { again.forEach(files::markUnsent) }
+        each(unsent(), ::upload)
+        each(missing, ::download)
+        result.imagesLeft = left == 0 && !isStopped
     }
 
     // The own vault and all shared ones go into the same request, so many shared notes don't mean many requests
@@ -317,6 +431,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
         require(epoch.isString) { "No epoch in the answer" }
         if (epoch.content != part.state.epoch) {
             notes.startOver(epoch.content, part.space)
+            restarted += part.space
             settled -= part.space
             return
         }

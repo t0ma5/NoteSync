@@ -1,7 +1,12 @@
 package notesync.app.ui
 
 import android.content.ClipData
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -48,6 +53,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.toClipEntry
@@ -61,6 +67,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import notesync.app.R
 import notesync.app.data.CHECKLIST
@@ -70,7 +77,7 @@ import notesync.app.data.Record
 import notesync.app.data.TEXT
 
 @Composable
-fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, finish: MutableState<() -> Unit>, onShare: () -> Unit, onClose: () -> Unit) {
+fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope, messages: Messages, finish: MutableState<() -> Unit>, onShare: () -> Unit, onClose: () -> Unit) {
     val id = note.id
     val type = note.text("type")
     val readOnly = note.flag("readOnly")
@@ -115,10 +122,17 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, f
         saveTags()
         notes.addRows(id, newRow)
         newRow = ""
-        val now = notes.get(id)
-        if (now == null || (now.text("title").isEmpty() && now.text("body").isEmpty() && notes.rows(id).isEmpty())) messages.show(nothingToShare) else onShare()
+        if (notes.isEmpty(id)) messages.show(nothingToShare) else onShare()
     }
     BackHandler(onBack = close)
+    val context = LocalContext.current
+    val addImages = { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            scope.launch { context.addImages(notes, id, uris, messages) }
+        }
+    }
+    val pickImages = rememberLauncherForActivityResult(PickMultipleVisualMedia()) { addImages(it) }
+    var shownImage by rememberSaveable(id) { mutableStateOf<String?>(null) }
     LaunchedEffect(id) {
         if (isNew && note.text("title").isEmpty()) {
             titleFocus.requestFocus()
@@ -140,7 +154,7 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, f
                 stringResource(if (pinned) R.string.unpin else R.string.pin),
                 { notes.update(id, "pinned" to !pinned) },
             )
-            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, share, { showRemind = true }, { showVersions = true }, close)
+            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, share, { showRemind = true }, { showVersions = true }, { pickImages.launch(PickVisualMediaRequest(ImageOnly)) }, { addImages(context.copiedImages()) }, close)
         }
         LazyColumn(
             Modifier.page().weight(1f),
@@ -163,6 +177,9 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, f
             )
             items(hints, { "hint-$it" }) {
                 Text(stringResource(it), Modifier.padding(horizontal = SidePadding, vertical = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+            items(notes.imagesOf(id), { it.id }) { image ->
+                NoteImage(notes, image) { shownImage = image.id }
             }
             if (type == TEXT) {
                 item("body") {
@@ -201,6 +218,9 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, messages: Messages, f
         }
     }
 
+    shownImage?.let(notes::get)?.let { image ->
+        ImageBox(notes, image, readOnly, scope, messages) { shownImage = null }
+    }
     if (showRemind) {
         RemindBox(notes, note, messages) { showRemind = false }
     }
@@ -226,9 +246,12 @@ private fun NoteMenu(
     onShare: () -> Unit,
     onRemind: () -> Unit,
     onVersions: () -> Unit,
+    onAddImage: () -> Unit,
+    onPasteImage: () -> Unit,
     onClose: () -> Unit,
 ) {
     val resources = LocalResources.current
+    val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     MenuAction(R.drawable.ic_more, stringResource(R.string.menu)) {
@@ -240,6 +263,8 @@ private fun NoteMenu(
                 }
             },
             Choice(R.string.share, action = onShare),
+            Choice(R.string.add_image, action = onAddImage).takeIf { !readOnly },
+            Choice(R.string.paste_image, action = onPasteImage).takeIf { !readOnly && context.hasCopiedImage() },
             Choice(R.string.remind_me, true.takeIf { (notes.get(id)?.number("remind") ?: 0) > 0 }, action = onRemind),
             Choice(R.string.older_versions, action = onVersions).takeIf { !readOnly },
             Choice(R.string.read_only, readOnly) { notes.update(id, "readOnly" to !readOnly) },

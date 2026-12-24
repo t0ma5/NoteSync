@@ -1,6 +1,8 @@
 // Reads backups of this app (also from the browser extension) and of Tomato Notes 1.4, and writes this app's own
 package notesync.app.data
 
+import java.io.BufferedReader
+import java.io.OutputStream
 import java.security.GeneralSecurityException
 import java.util.Base64
 import javax.crypto.Cipher
@@ -8,6 +10,8 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -17,19 +21,113 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 
-private const val FORMAT = "tomato-notes-sync"
+private const val FORMAT = "notesync"
+private const val ID_BYTES = 20
 private const val TOMATO_PREFIX = "ENC3:"
 private const val ITERATIONS = 310_000
 private val TYPES = mapOf("TYPE_TEXT" to TEXT, "TYPE_CHECKLIST" to CHECKLIST, "TYPE_COUNTER" to COUNTER)
-private val ID = Regex("[0-9a-z]{20}")
 private val STAMP = Regex("[0-9a-z]{21}")
 
 fun needsPassword(text: String) = text.startsWith(TOMATO_PREFIX)
 
-// Without the people: their keys open all their notes, and a backup is a readable file
-fun makeBackup(notes: Notes): String = JsonObject(
-    mapOf("format" to JsonPrimitive(FORMAT), "version" to JsonPrimitive(1), "records" to JsonArray(notes.allEntries().filter { it.record.kind != "person" }.map { JsonObject(it.record.toJson() + it.space?.let { space -> mapOf("space" to JsonPrimitive(space)) }.orEmpty()) }))
-).toString()
+// A backup is text with one line for each part, so a phone never has to hold all of it:
+// 1. {"format":"notesync","version":1,"encrypted":true}
+// 2. all records, as JSON   3. and on: one image each, its id (20 bytes) and then its file
+// From line 2 on in base64, and encrypted with the key that notes are synced with (keys = null: not encrypted).
+// Made on the main thread, written on another. Without the people: their keys open all their notes.
+class Backup(notes: Notes) {
+    private val files = notes.images
+    private val images = notes.allImages().map { it.id }
+    private val entries = notes.allEntries().filter { it.record.kind != "person" }
+
+    fun write(out: OutputStream, keys: Keys?) {
+        var line = 1
+        fun add(bytes: ByteArray) {
+            line++
+            out.write(Base64.getEncoder().encode(keys?.encryptBytes("backup|$line", bytes) ?: bytes))
+            out.write('\n'.code)
+        }
+        out.write("""{"format":"$FORMAT","version":1,"encrypted":${keys != null}}""".toByteArray())
+        out.write('\n'.code)
+        val records = entries.map { JsonObject(it.record.toJson() + it.space?.let { space -> mapOf("space" to JsonPrimitive(space)) }.orEmpty()) }
+        add(JsonArray(records).toString().toByteArray())
+        for (id in images) {
+            files.read(id)?.let { add(id.toByteArray() + it) }
+        }
+    }
+}
+
+sealed interface Imported {
+    // The number of notes added or changed
+    data class Count(val notes: Int) : Imported
+    data object NotABackup : Imported
+    // Encrypted with another pairing code
+    data object Locked : Imported
+    // One of Tomato Notes, see openTomatoBackup
+    class NeedsPassword(val text: String) : Imported
+}
+
+private fun countOf(count: Int?) = count?.let { Imported.Count(it) } ?: Imported.NotABackup
+
+// Reads on another thread and changes the notes on the one it is called on. Throws an IOException when reading fails.
+suspend fun importBackup(notes: Notes, reader: BufferedReader, keys: Keys?): Imported {
+    val first = withContext(Dispatchers.IO) { reader.readLine() }.orEmpty()
+    val header = (parse(first) as? JsonObject)?.takeIf { it.text("format") == FORMAT }
+    if (header != null) {
+        return importOwn(notes, reader, header.primitive("encrypted")?.booleanOrNull == true, keys)
+    }
+    val text = withContext(Dispatchers.IO) { first + "\n" + reader.readText() }
+    return if (needsPassword(text)) Imported.NeedsPassword(text) else countOf(importTomatoBackup(notes, text))
+}
+
+private suspend fun importOwn(notes: Notes, reader: BufferedReader, isEncrypted: Boolean, keys: Keys?): Imported {
+    if (isEncrypted && keys == null) {
+        return Imported.Locked
+    }
+    var line = 1
+    // Null when it is damaged or needs another key
+    fun open(text: String): ByteArray? = try {
+        val bytes = Base64.getDecoder().decode(text)
+        if (isEncrypted) keys!!.decryptBytes("backup|$line", bytes) else bytes
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: GeneralSecurityException) {
+        null
+    }
+
+    val json = withContext(Dispatchers.IO) {
+        line++
+        reader.readLine()?.let(::open)?.let { parse(it.decodeToString()) }
+    } ?: return if (isEncrypted) Imported.Locked else Imported.NotABackup
+    val count = importRecords(notes, json) ?: return Imported.NotABackup
+    val wanted = notes.allImages().map { it.id }.toMutableSet()
+    withContext(Dispatchers.IO) {
+        wanted.removeAll { notes.images.has(it) }
+        while (wanted.isNotEmpty()) {
+            val text = reader.readLine() ?: break
+            line++
+            // A damaged one is left out. The others are fine.
+            val part = open(text)?.takeIf { it.size > ID_BYTES } ?: continue
+            val id = part.decodeToString(0, ID_BYTES)
+            if (wanted.remove(id)) {
+                notes.images.save(id, part.copyOfRange(ID_BYTES, part.size))
+            }
+        }
+    }
+    notes.imagesArrived()
+    return Imported.Count(count)
+}
+
+private fun importRecords(notes: Notes, json: JsonElement): Int? {
+    val records = readRecords(json) ?: return null
+    val spaces = (json as JsonArray).map { it.jsonObject }.mapNotNull { record -> record.text("space")?.let { record.text("id")!! to it } }.toMap()
+    if (!spaces.values.all(::isId)) {
+        return null
+    }
+    val changed = notes.adopt(records, spaces)
+    val ids = records.filter { it.id in changed }.mapTo(mutableSetOf()) { it.text("note").ifEmpty { it.id } }
+    return notes.records("note").count { it.id in ids }
+}
 
 // Tomato Notes: salt (16) | iv (12) | AES-256-GCM, key from PBKDF2-HMAC-SHA256. Slow on purpose. Null for a wrong password.
 fun openTomatoBackup(text: String, password: String): String? = try {
@@ -57,19 +155,9 @@ private fun JsonObject.primitive(name: String) = this[name] as? JsonPrimitive
 private fun JsonObject.text(name: String) = primitive(name)?.takeIf { it.isString }?.content
 private fun JsonObject.number(name: String) = primitive(name)?.doubleOrNull ?: 0.0
 
-// Returns the number of notes added or changed, or null when the text is not a backup
-fun importBackup(notes: Notes, text: String): Int? {
+// Returns the number of notes added, or null when the text is not a backup
+fun importTomatoBackup(notes: Notes, text: String): Int? {
     val data = parse(text)
-    if (data is JsonObject && data.text("format") == FORMAT) {
-        val records = readRecords(data["records"]) ?: return null
-        val spaces = (data["records"] as JsonArray).map { it.jsonObject }.mapNotNull { json -> json.text("space")?.let { json.text("id")!! to it } }.toMap()
-        if (!spaces.values.all(ID::matches)) {
-            return null
-        }
-        val changed = notes.adopt(records, spaces)
-        val ids = records.filter { it.id in changed }.mapTo(mutableSetOf()) { if (it.kind == "item") it.text("note") else it.id }
-        return notes.records("note").count { it.id in ids }
-    }
     val list = (data as? JsonArray ?: (data as? JsonObject)?.get("notes") as? JsonArray)?.map { it as? JsonObject ?: return null } ?: return null
     if (list.any { it.text("title") == null || it.text("value") == null || it.text("type") !in TYPES }) {
         return null
@@ -79,7 +167,7 @@ fun importBackup(notes: Notes, text: String): Int? {
 
 private fun readRecords(json: JsonElement?): List<Record>? = try {
     (json as? JsonArray)?.map(Record::fromJson)
-        ?.takeIf { records -> records.all { record -> ID.matches(record.id) && record.f.values.all { STAMP.matches(it.stamp) } } }
+        ?.takeIf { records -> records.all { record -> isId(record.id) && record.f.values.all { STAMP.matches(it.stamp) } } }
 } catch (_: IllegalArgumentException) {
     null
 } catch (_: NoSuchElementException) {

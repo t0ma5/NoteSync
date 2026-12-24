@@ -60,6 +60,7 @@ export class Engine {
     this.running = null
     // The spaces that turned out to be new on the server, see images.js
     this.restarted = new Set()
+    this.imageFailures = new Map()
   }
 
   // What an entry looks like to its user, or null when it belongs to a shared note they have left

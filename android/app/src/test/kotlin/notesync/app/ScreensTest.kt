@@ -3,6 +3,8 @@ package notesync.app
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.net.Uri
 import android.os.Looper
 import android.view.inspector.WindowInspector
 import androidx.activity.compose.setContent
@@ -13,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -25,6 +28,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.MainScope
@@ -49,7 +54,7 @@ import notesync.app.data.Sync
 import notesync.app.data.SyncState
 import notesync.app.data.SyncStatus
 import notesync.app.data.TEXT
-import notesync.app.data.importBackup
+import notesync.app.data.prepareImage
 import notesync.app.data.with
 import notesync.app.ui.Messages
 import notesync.app.ui.NotesScreens
@@ -240,6 +245,50 @@ class ScreensTest {
         picture("shared")
         assertEquals(6, notes.list().size)
         rule.waitUntil(5_000) { Database(app).use { it.load() }.toSet() == notes.allEntries().toSet() }
+    }
+
+    private fun screenshot(): ByteArray {
+        val image = Bitmap.createBitmap(3000, 1500, Bitmap.Config.ARGB_8888)
+        Canvas(image).apply {
+            drawColor(0xFF33AA66.toInt())
+            drawText("Screenshot", 300f, 900f, Paint().apply { color = 0xFFFFFFFF.toInt(); textSize = 300f })
+        }
+        return ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    @Test
+    fun `an image shared by another app, opened large and removed`() {
+        fill()
+        val uri = Uri.parse("content://other.app/screenshot")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(uri) { ByteArrayInputStream(screenshot()) }
+        val small = prepareImage(screenshot())!!
+        assertEquals(2000 to 1000, small.width to small.height)
+        assertEquals(null, prepareImage(byteArrayOf(1, 2, 3)))
+        rule.runOnUiThread {
+            val intent = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
+            InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, intent)
+        }
+        rule.onNodeWithText("1 image").assertIsDisplayed()
+        rule.onNodeWithText("+ New note").performClick()
+        val picture = hasContentDescription("Open image") and isEnabled()
+        rule.waitUntil(10_000) { rule.onAllNodes(picture).fetchSemanticsNodes().isNotEmpty() }
+        picture("image")
+        val note = notes.records("image").single().text("note")
+        rule.onNode(picture).performClick()
+        rule.onNodeWithContentDescription("Image").assertIsDisplayed()
+        picture("image-open")
+        rule.onNodeWithText("CLOSE").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("1 IMAGE").assertIsDisplayed()
+        picture("image-list")
+        rule.onNodeWithText("Image").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodes(picture).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(picture).performClick()
+        rule.onNodeWithText("REMOVE").performClick()
+        rule.onNodeWithText("Remove this image?").assertIsDisplayed()
+        rule.onNodeWithText("REMOVE").performClick()
+        rule.waitForIdle()
+        assertTrue(notes.imagesOf(note).isEmpty())
     }
 
     private fun openMenu(name: String) {

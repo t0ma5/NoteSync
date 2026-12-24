@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -75,6 +76,8 @@ fun ListScreen(
     listState: LazyListState,
     messages: Messages,
     files: BackupFiles,
+    // Copied images, into a new note
+    onPaste: () -> Unit,
     syncState: String?,
     onSync: () -> Unit,
     onAddShared: () -> Unit,
@@ -85,6 +88,7 @@ fun ListScreen(
     onLight: (Boolean) -> Unit,
     onOpen: (id: String, isNew: Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
     var inBin by rememberSaveable { mutableStateOf(false) }
     var words by rememberSaveable { mutableStateOf<String?>(null) }
     var chosenTag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -131,7 +135,7 @@ fun ListScreen(
                     MenuAction(R.drawable.ic_add, stringResource(R.string.new_note)) {
                         listOf(R.string.checklist to CHECKLIST, R.string.text_note to TEXT, R.string.counter to COUNTER).map { (name, type) ->
                             Choice(name) { onOpen(notes.addNote(type, tag), true) }
-                        }
+                        } + listOfNotNull(Choice(R.string.paste_image, divider = true, action = onPaste).takeIf { context.hasCopiedImage() })
                     }
                 }
                 MenuAction(R.drawable.ic_more, stringResource(R.string.menu)) {
@@ -246,12 +250,13 @@ private fun NameLine(notes: Notes, note: Record) {
     val name = nameOf(notes, note)
     val rows = notes.rows(note.id)
     val open = rows.count { !it.flag("done") }
+    val images = notes.imagesOf(note.id).size
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         Text(
-            name.ifEmpty { stringResource(R.string.untitled) },
+            name.ifEmpty { stringResource(if (images > 0) R.string.image else R.string.untitled) },
             Modifier.weight(1f),
-            if (name.isEmpty()) muted else Color.Unspecified,
+            if (name.isEmpty() && images == 0) muted else Color.Unspecified,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleMedium,
@@ -260,6 +265,7 @@ private fun NameLine(notes: Notes, note: Record) {
         val info = listOfNotNull(
             if (notes.isShared(note.id)) stringResource(R.string.shared) else null,
             remind,
+            if (images > 0) pluralStringResource(R.plurals.images, images, images) else null,
             if (note.text("type") != CHECKLIST || rows.isEmpty()) null else if (open == 0) stringResource(R.string.done) else stringResource(R.string.open_count, open),
         )
         if (info.isNotEmpty()) {

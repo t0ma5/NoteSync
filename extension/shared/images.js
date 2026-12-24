@@ -8,17 +8,20 @@ import { isGone } from './records.js'
 
 // In one go. The rest follows a little later, so a new device with many images is not stopped by the firewall.
 const AT_ONCE = 6
+// An image that can't be sent or got now waits before its next try, longer each time
+const FIRST_WAIT = 20_000
+const LONGEST_WAIT = 60 * 60_000
 
 const nameOf = id => `image|${id}`
 
-// Resolves to whether the server took it, or would never take it
+// Both resolve to the status of the answer
 async function upload(engine, files, request, id) {
   const { encryptKey, share } = await engine.vaultOf(id)
   const { status } = await request('PUT', id, share, await encryptBytes(encryptKey, nameOf(id), await files.read(id)))
   if (status === 200 || status === 413) {
     await files.markSent(id)
   }
-  return status < 429
+  return status
 }
 
 async function download(engine, files, request, id) {
@@ -28,10 +31,11 @@ async function download(engine, files, request, id) {
     try {
       await files.save(id, await decryptBytes(encryptKey, nameOf(id), bytes), true)
     } catch {
-      // Damaged. It is asked for again with the next sync.
+      // Damaged
+      return 422
     }
   }
-  return status < 429
+  return status
 }
 
 // Files of images that were deleted
@@ -44,7 +48,7 @@ export async function cleanImages(engine, files) {
   }
 }
 
-// Returns what engine.sync() does, with imagesLeft: whether there is more to send or get
+// Returns what engine.sync() does, with imagesLeft: whether there is more to send or get right away
 export async function syncWithImages(engine, files, request) {
   let left = AT_ONCE
   let isStopped = false
@@ -53,8 +57,19 @@ export async function syncWithImages(engine, files, request) {
       if (left === 0 || isStopped) {
         return
       }
+      const failure = engine.imageFailures.get(id)
+      if (failure && Date.now() < failure.until) {
+        continue
+      }
       left--
-      isStopped = !await work(engine, files, request, id)
+      const status = await work(engine, files, request, id)
+      isStopped = status >= 429
+      if (status === 200) {
+        engine.imageFailures.delete(id)
+      } else {
+        const wait = Math.min((failure?.wait ?? FIRST_WAIT / 2) * 2, LONGEST_WAIT)
+        engine.imageFailures.set(id, { wait, until: Date.now() + wait })
+      }
     }
   }
   const unsent = async () => (await files.unsent()).filter(id => engine.get(id))
@@ -76,5 +91,5 @@ export async function syncWithImages(engine, files, request) {
   }
   await run(upload, await unsent())
   await run(download, images.filter(id => !known.has(id)))
-  return { ...result, imagesLeft: isStopped || left === 0 }
+  return { ...result, imagesLeft: left === 0 && !isStopped }
 }

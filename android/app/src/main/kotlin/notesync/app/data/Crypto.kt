@@ -3,6 +3,7 @@ package notesync.app.data
 
 import java.net.URI
 import java.net.URISyntaxException
+import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -31,21 +32,33 @@ class Keys(vaultKey: ByteArray) {
     private fun hmac(key: ByteArray, data: ByteArray) =
         Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(data)
 
+    private fun newIv() = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
+
+    // Bytes with a name: iv | encrypted | tag. They only open under the same name.
     // iv is only passed by the tests. Never reuse one with the same key.
-    fun encrypt(record: Record, iv: ByteArray = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }): String {
+    fun encryptBytes(name: String, bytes: ByteArray, iv: ByteArray = newIv()): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, encryptKey, GCMParameterSpec(TAG_BITS, iv))
-        cipher.updateAAD("v1|${record.id}".toByteArray())
-        return Base64.getEncoder().encodeToString(iv + cipher.doFinal(record.toJson().toString().toByteArray()))
+        cipher.updateAAD(name.toByteArray())
+        return iv + cipher.doFinal(bytes)
     }
 
-    // Throws when the key is wrong, the data was changed, or it belongs to another id
-    fun decrypt(id: String, data: String): Record {
-        val all = Base64.getDecoder().decode(data)
+    // Throws when the key is wrong, the data was changed, or it has another name
+    fun decryptBytes(name: String, all: ByteArray): ByteArray {
+        if (all.size < IV_BYTES) {
+            throw GeneralSecurityException("Too short")
+        }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, encryptKey, GCMParameterSpec(TAG_BITS, all, 0, IV_BYTES))
-        cipher.updateAAD("v1|$id".toByteArray())
-        val record = Record.fromJson(Json.parseToJsonElement(String(cipher.doFinal(all, IV_BYTES, all.size - IV_BYTES))))
+        cipher.updateAAD(name.toByteArray())
+        return cipher.doFinal(all, IV_BYTES, all.size - IV_BYTES)
+    }
+
+    fun encrypt(record: Record, iv: ByteArray = newIv()): String =
+        Base64.getEncoder().encodeToString(encryptBytes("v1|${record.id}", record.toJson().toString().toByteArray(), iv))
+
+    fun decrypt(id: String, data: String): Record {
+        val record = Record.fromJson(Json.parseToJsonElement(String(decryptBytes("v1|$id", Base64.getDecoder().decode(data)))))
         require(record.id == id) { "Not the record it should be" }
         return record
     }

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -15,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -27,8 +29,8 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import notesync.app.data.Backup
 import notesync.app.data.Clock
-import notesync.app.data.makeBackup
 import notesync.app.data.Database
 import notesync.app.data.LinkStore
 import notesync.app.data.Notes
@@ -92,8 +94,9 @@ class NotesApp : Application(), LinkStore {
         if (!canSaveToDownloads || !weeklyBackup || !isDue || backupFailed || notes.records("note").isEmpty()) {
             return
         }
-        val text = makeBackup(notes)
-        if (withContext(Dispatchers.IO) { saveToDownloads(this@NotesApp, "notesync-${LocalDate.now()}.json", text) }) {
+        val backup = Backup(notes)
+        val keys = sync?.backupKeys()
+        if (withContext(Dispatchers.IO) { saveToDownloads(this@NotesApp, "notesync-${LocalDate.now()}.notesync", BACKUP_TYPE) { out -> out.buffered().use { backup.write(it, keys) } } }) {
             settings.edit().putLong("lastBackup", now).apply()
         } else {
             // Not again before the next start
@@ -127,6 +130,7 @@ class NotesApp : Application(), LinkStore {
             val entries = database.load()
             val device = database.device()
             val syncState = database.syncState()
+            database.images.keepOnly(entries.map { it.record }.filter { !it.isGone }.mapTo(mutableSetOf()) { it.id })
             scope.launch {
                 val loaded = Notes(entries, Clock(device), database, syncState)
                 sync = Sync(loaded, this@NotesApp, scope)
@@ -145,8 +149,8 @@ class NotesApp : Application(), LinkStore {
     }
 }
 
-// Text from the share menu of another app
-data class Incoming(val title: String, val text: String)
+// Text or images from the share menu of another app
+data class Incoming(val title: String, val text: String, val images: List<Uri> = emptyList())
 
 class MainActivity : ComponentActivity() {
     // A note that a widget wants to be opened
@@ -161,9 +165,15 @@ class MainActivity : ComponentActivity() {
         toOpen = intent.getStringExtra(OPEN_NOTE)
         // Opened again from the list of recent apps, it still has the old text
         val isOld = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        if (intent.action == Intent.ACTION_SEND && !isOld && !text.isNullOrBlank()) {
-            (application as NotesApp).incoming = Incoming(intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty(), text)
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        val images = when {
+            intent.type?.startsWith("image/") != true -> emptyList()
+            intent.action == Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            else -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        }
+        val isShared = intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE
+        if (isShared && !isOld && (text.isNotBlank() || images.isNotEmpty())) {
+            (application as NotesApp).incoming = Incoming(intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty(), text, images)
         }
     }
 

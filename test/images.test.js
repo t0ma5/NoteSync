@@ -92,3 +92,23 @@ test('images of a shared note reach its people and nobody else', async () => {
   assert.equal((await server.fetch(`/v1/${server.keys.vault}/image/${image}`, { method: 'DELETE', headers: { Authorization: `Bearer ${server.keys.token}` } })).status, 405)
   assert.equal(getField(friend.get(shared), 'title'), 'Trip')
 })
+
+test('an image that is missing on the server is not asked for all the time', async () => {
+  const server = await makeServer()
+  const [pc, phone] = [makeDevice(server), makeDevice(server)]
+  const { id: note } = await pc.addNote('text')
+  for (let i = 0; i < 7; i++) {
+    await pc.images.markSent(await addImage(pc, note, Uint8Array.of(i)))
+  }
+  await syncTo(server)(pc)
+  let asked = 0
+  const request = (...args) => {
+    asked++
+    return server.image()(...args)
+  }
+  await syncWithImages(phone, phone.images, request)
+  assert.equal(asked, 6)
+  assert.equal((await syncWithImages(phone, phone.images, request)).imagesLeft, false)
+  await syncWithImages(phone, phone.images, request)
+  assert.equal(asked, 7)
+})

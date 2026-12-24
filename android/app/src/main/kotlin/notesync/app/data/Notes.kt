@@ -2,10 +2,13 @@ package notesync.app.data
 
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.security.SecureRandom
 import java.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
 const val TEXT = "text"
@@ -32,6 +35,8 @@ private fun shareIdOf(key: ByteArray) = Keys(key).vault.take(20)
 data class SyncState(val epoch: String? = null, val cursor: Long = 0, val shares: Map<String, SyncState> = emptyMap())
 
 interface Storage {
+    val images: ImageFiles
+
     // Both in one step: the cursor must never be ahead of what was stored
     fun save(entries: List<Entry>, sync: SyncState? = null, removed: List<String> = emptyList())
 
@@ -47,6 +52,16 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     var syncState = syncState
         private set
 
+    val images get() = storage.images
+
+    // Goes up when files of images arrive, so they are shown
+    var arrived by mutableIntStateOf(0)
+        private set
+
+    fun imagesArrived() {
+        arrived++
+    }
+
     // Runs after a change that was made on this device
     var onChange: () -> Unit = {}
 
@@ -57,13 +72,16 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     private val rowsByNote by derivedStateOf {
         records("item").sortedWith(byOrder).groupBy { it.text("note") }
     }
+    private val imagesByNote by derivedStateOf {
+        records("image").filter { isId(it.id) }.sortedWith(byOrder).groupBy { it.text("note") }
+    }
 
     init {
         stored.forEach { clock.observe(it.record) }
         val limit = System.currentTimeMillis() - BIN_DAYS * 24 * 60 * 60 * 1000
         delete(bin().filter { it.number("trashed") < limit }.map { it.id })
         // Rows that were added on one device while their note was deleted for good on another. Nothing shows them.
-        update(records("item").filter { entries[it.text("note")]?.record?.isGone == true }.map { it.id }, "gone" to true)
+        update((records("item") + records("image")).filter { entries[it.text("note")]?.record?.isGone == true }.map { it.id }, "gone" to true)
     }
 
     // Reading
@@ -77,7 +95,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         val share = entries[space]?.takeIf(::isActive) ?: return null
         val record = entry.record
         return when (record.kind) {
-            "item" -> record
+            "item", "image" -> record
             "note" -> if (record.isGone) record else record.copy(f = record.f.filterKeys { it !in OWN_FIELDS } + share.record.f.filterKeys { it in OWN_FIELDS })
             else -> null
         }
@@ -89,6 +107,13 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     fun get(id: String): Record? = entries[id]?.let(::view)?.takeIf { !it.isGone }
     fun isShared(id: String) = entries[id]?.space != null
     fun rows(noteId: String): List<Record> = rowsByNote[noteId].orEmpty()
+
+    fun imagesOf(noteId: String): List<Record> = imagesByNote[noteId].orEmpty()
+    fun allImages(): List<Record> = imagesByNote.values.flatten()
+
+    // The keys of the shared note an image belongs to, or null for one in the own vault
+    fun imageKeys(id: String): Keys? = entries[entries[id]?.space]?.let { Keys(Base64.getUrlDecoder().decode(it.record.text("key"))) }
+    fun spaceOf(id: String): String? = entries[id]?.space
 
     fun list(): List<Record> = records("note").filter { it.number("trashed") == 0L }
         .sortedWith(compareByDescending<Record> { it.flag("pinned") }.then(byOrder))
@@ -146,7 +171,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     fun delete(noteIds: List<String>) {
         val (shared, own) = noteIds.partition(::isShared)
         update(shared.mapNotNull { entries[it]?.space }, "key" to "")
-        update(own.flatMap { id -> rows(id).map { it.id } } + own, "gone" to true)
+        update(own.flatMap { id -> (rows(id) + imagesOf(id)).map { it.id } } + own, "gone" to true)
     }
 
     // Records from a backup: new ones are added, known ones merged. Returns the ids of those that changed something.
@@ -186,6 +211,15 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         })
     }
 
+    // Its file has to be saved already
+    fun addImage(noteId: String, id: String, image: Prepared) {
+        val values = mapOf(
+            "note" to noteId, "type" to image.type, "width" to image.width, "height" to image.height, "size" to image.bytes.size,
+            "order" to orderBetween(imagesOf(noteId).lastOrNull()?.text("order").orEmpty(), null), "created" to System.currentTimeMillis(),
+        )
+        put(listOf(Entry(Record(id, "image").with(values, clock), space = entries[noteId]?.space)))
+    }
+
     // Returns what brings the row back
     fun deleteRow(id: String): () -> Unit {
         val values = get(id)?.f.orEmpty().mapValues { it.value.value }
@@ -194,10 +228,14 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         return { create("item", values, space) }
     }
 
+    fun isEmpty(id: String): Boolean {
+        val note = get(id) ?: return true
+        return note.text("title").isEmpty() && note.text("body").isEmpty() && rows(id).isEmpty() && imagesOf(id).isEmpty()
+    }
+
     // A note that was left empty is not worth keeping
     fun deleteIfEmpty(id: String) {
-        val note = get(id) ?: return
-        if (!isShared(id) && note.text("title").isEmpty() && note.text("body").isEmpty() && rows(id).isEmpty()) {
+        if (get(id) != null && !isShared(id) && isEmpty(id)) {
             delete(listOf(id))
         }
     }
@@ -246,7 +284,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     // Older versions
 
     private fun contentOf(id: String): Content? {
-        val note = get(id) ?: return null
+        val note = get(id)?.takeIf { it.kind == "note" } ?: return null
         if (note.text("type") == TEXT) {
             return Content(note.text("title"), note.text("body"))
         }
@@ -307,14 +345,23 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
 
     private fun keyText(key: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(key)
 
-    // Moves a note and its rows into a new space. They get new ids there. Returns the new id of the note.
-    fun shareNote(id: String): String {
+    // Sharing gives images new ids, so their files are copied first. Returns old -> new, or null while some are still loading.
+    suspend fun copyImages(noteId: String): Map<String, String>? {
+        val newIds = imagesOf(noteId).associate { it.id to newId() }
+        return withContext(Dispatchers.IO) {
+            newIds.takeIf { ids -> ids.keys.all(images::has) }?.onEach { (old, new) -> images.save(new, images.read(old)!!) }
+        }
+    }
+
+    // Moves a note, its rows and images into a new space. They get new ids there. Returns the new id of the note.
+    fun shareNote(id: String, newIds: Map<String, String> = emptyMap()): String {
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val share = shareIdOf(key)
         val values = get(id)!!.f.mapValues { it.value.value } - "conflictOf"
         val note = Record(newId(), "note").with(values.filterKeys { it !in OWN_FIELDS }, clock)
-        val copies = rows(id).map { row -> Record(newId(), "item").with(row.f.mapValues { it.value.value } + ("note" to note.id), clock) }
-        val old = (rows(id).map { it.id } + id).mapNotNull { changed(it, mapOf("gone" to true)) }
+        val content = rows(id) + imagesOf(id)
+        val copies = content.map { row -> Record(newIds[row.id] ?: newId(), row.kind).with(row.f.mapValues { it.value.value } + ("note" to note.id), clock) }
+        val old = (content.map { it.id } + id).mapNotNull { changed(it, mapOf("gone" to true)) }
         val own = Record(share, "share").with(values.filterKeys { it in OWN_FIELDS } + mapOf("key" to keyText(key), "was" to id), clock)
         put(listOf(Entry(own)) + (listOf(note) + copies).map { Entry(it, space = share) } + old)
         return note.id
@@ -441,7 +488,7 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     // Both devices may have imported the same backup before they were connected. Of notes that are exactly the same, the
     // ones in noteIds go when there is another one.
     fun deleteDoubles(noteIds: Set<String>) {
-        fun looks(note: Record) = listOf("type", "title", "body").map(note::text) to
+        fun looks(note: Record) = (listOf("type", "title", "body").map(note::text) + imagesOf(note.id).map { it.id }) to
             rows(note.id).map { row -> listOf("text", "done", "count").map { row.f[it]?.value } }
         val (mine, others) = list().filter { !isShared(it.id) }.partition { it.id in noteIds }
         val known = others.mapTo(mutableSetOf(), ::looks)

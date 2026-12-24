@@ -53,12 +53,15 @@ import kotlinx.coroutines.withContext
 import notesync.app.Incoming
 import notesync.app.NotesApp
 import notesync.app.R
+import notesync.app.BACKUP_TYPE
 import notesync.app.canSaveToDownloads
+import notesync.app.data.Backup
+import notesync.app.data.Imported
+import notesync.app.data.Keys
 import notesync.app.data.Notes
 import notesync.app.data.Sync
 import notesync.app.data.importBackup
-import notesync.app.data.makeBackup
-import notesync.app.data.needsPassword
+import notesync.app.data.importTomatoBackup
 import notesync.app.data.openTomatoBackup
 
 // Short messages at the bottom; a new one replaces the one before
@@ -122,15 +125,25 @@ fun NotesScreens(
             }
         }
         Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
+            val context = LocalContext.current
+            val pasteNew = {
+                scope.launch {
+                    context.addImages(notes, null, context.copiedImages(), messages)?.let {
+                        isNew = false
+                        openId = it
+                    }
+                }
+                Unit
+            }
             val note = openId?.let(notes::get)?.takeIf { it.number("trashed") == 0L }
             if (note == null) {
-                val files = rememberBackupFiles(notes, messages)
-                ListScreen(notes, listState, messages, files, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, now, light, onLight) { id, new ->
+                val files = rememberBackupFiles(notes, sync, messages)
+                ListScreen(notes, listState, messages, files, pasteNew, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, now, light, onLight) { id, new ->
                     openId = id
                     isNew = new
                 }
             } else {
-                NoteScreen(notes, note, isNew, messages, finishNote, { shareId = note.id }) { openId = null }
+                NoteScreen(notes, note, isNew, scope, messages, finishNote, { shareId = note.id }) { openId = null }
             }
             if (showSync) {
                 SyncBox(sync, scope, messages) { showSync = false }
@@ -157,10 +170,16 @@ fun NotesScreens(
                 val added = stringResource(R.string.text_added)
                 IncomingBox(notes, incoming, onIncoming) { id ->
                     finishNote.value()
-                    openId = notes.addText(id, incoming.title, incoming.text)
-                    isNew = false
+                    val withText = if (incoming.text.isBlank()) id else notes.addText(id, incoming.title, incoming.text)
                     onIncoming()
                     messages.show(added)
+                    scope.launch {
+                        val target = if (incoming.images.isEmpty()) withText else context.addImages(notes, withText, incoming.images, messages) ?: withText
+                        if (target != null) {
+                            isNew = false
+                            openId = target
+                        }
+                    }
                 }
             }
             SnackbarHost(host, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)))
@@ -171,68 +190,82 @@ fun NotesScreens(
 // weekly: null = this phone can't
 class BackupFiles(val open: () -> Unit, val save: () -> Unit, val weekly: Boolean?, val onWeekly: () -> Unit)
 
-private suspend fun Context.read(uri: Uri): String? = withContext(Dispatchers.IO) {
+private suspend fun Context.write(uri: Uri, backup: Backup, keys: Keys?): Boolean = withContext(Dispatchers.IO) {
     try {
-        contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+        contentResolver.openOutputStream(uri, "wt")?.buffered()?.use { backup.write(it, keys) } != null
     } catch (_: IOException) {
-        null
+        false
     } catch (_: SecurityException) {
-        null
+        false
     }
 }
 
-private suspend fun Context.write(uri: Uri, text: String): Boolean = withContext(Dispatchers.IO) {
-    try {
-        contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.encodeToByteArray()) } != null
-    } catch (_: IOException) {
-        false
-    } catch (_: SecurityException) {
-        false
-    }
+// Null when the file can't be read
+private suspend fun Context.import(uri: Uri, notes: Notes, keys: Keys?): Imported? = try {
+    withContext(Dispatchers.IO) { contentResolver.openInputStream(uri)?.bufferedReader() }?.use { importBackup(notes, it, keys) }
+} catch (_: IOException) {
+    null
+} catch (_: SecurityException) {
+    null
 }
 
 @Composable
-private fun rememberBackupFiles(notes: Notes, messages: Messages): BackupFiles {
+private fun rememberBackupFiles(notes: Notes, sync: Sync, messages: Messages): BackupFiles {
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var locked by remember { mutableStateOf<String?>(null) }
+    var otherCode by remember { mutableStateOf<Uri?>(null) }
 
-    fun import(text: String) = messages.show(
-        when (val count = importBackup(notes, text)) {
+    fun showCount(count: Int?) = messages.show(
+        when (count) {
             null -> resources.getString(R.string.not_a_backup)
             0 -> resources.getString(R.string.nothing_new)
             else -> resources.getQuantityString(R.plurals.imported, count, count)
         }
     )
 
+    // Returns false when it needs another pairing code
+    suspend fun import(uri: Uri, keys: Keys?): Boolean {
+        when (val result = context.import(uri, notes, keys)) {
+            null -> messages.show(resources.getString(R.string.file_failed))
+            is Imported.Count -> showCount(result.notes)
+            Imported.NotABackup -> showCount(null)
+            Imported.Locked -> return false
+            is Imported.NeedsPassword -> locked = result.text
+        }
+        return true
+    }
+
     val open = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val text = context.read(uri)
-                when {
-                    text == null -> messages.show(resources.getString(R.string.file_failed))
-                    needsPassword(text) -> locked = text
-                    else -> import(text)
+                if (!import(uri, sync.backupKeys())) {
+                    otherCode = uri
                 }
             }
         }
     }
-    val save = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
+    val save = rememberLauncherForActivityResult(CreateDocument(BACKUP_TYPE)) { uri ->
         if (uri != null) {
-            val text = makeBackup(notes)
+            val backup = Backup(notes)
+            val keys = sync.backupKeys()
             scope.launch {
-                messages.show(resources.getString(if (context.write(uri, text)) R.string.backup_saved else R.string.file_failed))
+                val saved = if (keys == null) R.string.backup_saved_plain else R.string.backup_saved
+                messages.show(resources.getString(if (context.write(uri, backup, keys)) saved else R.string.file_failed))
             }
         }
     }
 
+    otherCode?.let { uri ->
+        BackupCodeBox(scope, { otherCode = null }) { keys -> import(uri, keys) }
+    }
     locked?.let { text ->
         PasswordQuestion({ locked = null }) { password ->
             locked = null
             scope.launch {
                 val opened = withContext(Dispatchers.Default) { openTomatoBackup(text, password) }
-                if (opened == null) messages.show(resources.getString(R.string.wrong_password)) else import(opened)
+                if (opened == null) messages.show(resources.getString(R.string.wrong_password)) else showCount(importTomatoBackup(notes, opened))
             }
         }
     }
@@ -241,8 +274,8 @@ private fun rememberBackupFiles(notes: Notes, messages: Messages): BackupFiles {
         app.weeklyBackup = !app.weeklyBackup
         messages.show(resources.getString(if (app.weeklyBackup) R.string.weekly_on else R.string.weekly_off))
     }
-    // Any type: file managers often don't know what a .json is
-    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("notesync-${LocalDate.now()}.json") }, app.weeklyBackup.takeIf { canSaveToDownloads }, onWeekly)
+    // Any type: file managers often don't know what a .notesync is
+    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("notesync-${LocalDate.now()}.notesync") }, app.weeklyBackup.takeIf { canSaveToDownloads }, onWeekly)
 }
 
 @Composable

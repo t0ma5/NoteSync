@@ -1,5 +1,6 @@
 package notesync.app
 
+import java.io.File
 import java.io.IOException
 import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
@@ -41,9 +42,9 @@ import notesync.app.data.Sync
 import notesync.app.data.SyncStatus
 import notesync.app.data.TEXT
 import notesync.app.data.Transport
-import notesync.app.data.importBackup
+import notesync.app.data.ImageAnswer
+import notesync.app.data.Imported
 import notesync.app.data.makeCode
-import notesync.app.data.makeBackup
 import notesync.app.data.mergeText
 import notesync.app.data.newDeviceId
 import notesync.app.data.readCode
@@ -59,6 +60,7 @@ fun makeCode(server: String, key: ByteArray = ByteArray(32) { it.toByte() }): St
 private class FakeServer : Transport {
     private class Vault(var epoch: String = "one") {
         val stored = mutableMapOf<String, Pair<Long, String>>()
+        val images = mutableMapOf<String, ByteArray>()
         var seq = 0L
     }
 
@@ -71,6 +73,19 @@ private class FakeServer : Transport {
     var beforeAnswer: () -> Unit = {}
 
     fun reset() = vaults.replaceAll { _, old -> Vault(old.epoch + "+") }
+
+    fun images() = vaults.values.flatMap { it.images.values }
+
+    override suspend fun image(pairing: Pairing, keys: Keys, method: String, id: String, share: Keys?, bytes: ByteArray?): ImageAnswer {
+        failure?.let { throw it }
+        requests++
+        val images = vaults.getOrPut((share ?: keys).vault) { Vault() }.images
+        if (method == "PUT") {
+            images[id] = bytes!!
+            return ImageAnswer(200)
+        }
+        return images[id]?.let { ImageAnswer(200, it) } ?: ImageAnswer(404)
+    }
 
     override suspend fun send(pairing: Pairing, keys: Keys, body: String): String {
         failure?.let { throw it }
@@ -121,6 +136,7 @@ private class FakeServer : Transport {
                 }
                 stored[id] = ++vault.seq to push.getValue("data").jsonPrimitive.content
                 accepted += change(id, vault.seq)
+                if ("drop" in push) vault.images -= id
             }
             cursor = if (more) news[PAGE - 1].value.first else vault.seq
         }
@@ -525,6 +541,50 @@ class SyncTest {
         assertEquals(47, fresh.notes.list().size)
     }
 
+    @Test
+    fun `images reach every device and those they are shared with`() = runBlocking {
+        val note = share()
+        val image = addImage(pc.notes, note, 1, 2, 3)
+        val own = pc.addText("mine")
+        val second = addImage(pc.notes, own, 4)
+        syncGroup()
+        syncGroup()
+        for (device in listOf(phone, friend)) {
+            assertEquals(listOf<Byte>(1, 2, 3), device.notes.images.read(image)!!.toList())
+        }
+        assertTrue(phone.notes.images.has(second) && !friend.notes.images.has(second))
+        assertTrue(pc.notes.images.unsent().isEmpty() && server.images().none { 1.toByte() == it[0] && it.size == 3 })
+
+        // Sharing moves them
+        val moved = pc.notes.shareNote(own, pc.notes.copyImages(own)!!)
+        syncGroup()
+        syncGroup()
+        val new = pc.notes.imagesOf(moved).single().id
+        assertTrue(new != second && phone.notes.images.has(new))
+        assertEquals(2, server.images().size)
+
+        // A new server gets them again
+        server.reset()
+        syncGroup()
+        assertEquals(2, server.images().size)
+        pc.notes.update(image, "gone" to true)
+        syncGroup()
+        assertTrue(server.images().size == 1 && friend.notes.imagesOf(note).isEmpty())
+    }
+
+    @Test
+    fun `an image that is missing on the server is not asked for all the time`() = runBlocking {
+        connect()
+        val id = pc.addText("a")
+        val image = addImage(pc.notes, id, 1)
+        pc.notes.images.markSent(image)
+        syncAll()
+        val requests = server.requests
+        phone.sync.sync()
+        assertEquals(1, server.requests - requests)
+        assertNull(phone.sync.status.problem)
+    }
+
     // Run by tools/cross-check.mjs, which plays the PC with the code of the extension and starts the real Worker
     @Test
     fun `the phone and the PC through the real server`() = runBlocking {
@@ -550,6 +610,18 @@ class SyncTest {
         assertTrue(device.notes.unsent().isEmpty())
         val party = device.notes.list().single { it.text("title") == "Party" }
         assertTrue(device.notes.isShared(party.id) && party.list("tags") == listOf("mine"))
+
+        // An image from the PC, one to the PC, and a backup of each for the other
+        val folder = File(System.getenv("EXCHANGE_FOLDER")!!)
+        assertEquals(List(2000) { (it * 7).toByte() }, device.notes.images.read(device.notes.imagesOf(plan.id).single().id)!!.toList())
+        addImage(device.notes, plan.id, 9, 8, 7)
+        device.sync.sync()
+        assertTrue(device.notes.images.unsent().isEmpty())
+        val fresh = Device(Http)
+        val keys = Keys(readCode(PAIRING, code)!!.vaultKey)
+        assertEquals(Imported.Count(3), readBackup(fresh.notes, File(folder, "pc.notesync").readText(), keys))
+        assertTrue(fresh.notes.images.has(fresh.notes.imagesOf(plan.id).single().id))
+        File(folder, "phone.notesync").writeText(makeBackup(device.notes, keys))
 
         // Someone else, who only got the code of that note
         val other = Device(Http)
