@@ -140,3 +140,12 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
 Long press on the home screen → Widgets → Note. It shows a note or a list, and scrolls when it is longer. In a
 list the square ticks a row; a tap on the text or the title opens the note. Long press → Reconfigure changes the note or the background (clear, glass, dark). It syncs every
 30 minutes, and after every tick.
+
+## Licence
+
+Copyright (C) 2026 t0ma5. NoteSync is free software under the [GNU General Public License, version 3](LICENSE): you may use,
+change and share it, and what you publish of it has to stay under the same licence, with its source code. It comes without
+any warranty.
+
+Parts by others keep their own licences: the font Montserrat (SIL Open Font License 1.1, `extension/fonts/OFL.txt`) and the
+QR code generator by Kazuhiko Arase (MIT, `extension/vendor/qrcode.js`).
