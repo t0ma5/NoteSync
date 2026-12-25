@@ -12,7 +12,7 @@ internal val NAME_START = Regex("""^[#>\-*\s]+""")
 private val TITLE_LIKE = Regex("""^\s*#\s""")
 
 // A line that is only a task
-internal val TASK_LINE = Regex("""[-*+]\s+\[([ xX])\](?:\s+(.*))?""")
+internal val ONLY_TASK = Regex("""[-*+]\s+\[([ xX])\](?:\s+(.*))?""")
 
 // A name that every system accepts
 internal fun fileNameOf(text: String): String {
@@ -43,7 +43,7 @@ class MarkdownExport(notes: Notes) {
             "tags: ${json(tags)}".takeIf { tags.isNotEmpty() },
             "type: counter".takeIf { type == COUNTER },
             "type: checklist".takeIf { type == CHECKLIST && rows.isEmpty() },
-            "type: text".takeIf { type == TEXT && (lines.isNotEmpty() && lines.all(TASK_LINE::matches) || body.trimStart().startsWith("---")) },
+            "type: text".takeIf { type == TEXT && (lines.isNotEmpty() && lines.all(ONLY_TASK::matches) || body.trimStart().startsWith("---")) },
             "title: \"\"".takeIf { title.isEmpty() && type == TEXT && TITLE_LIKE.containsMatchIn(body) },
         )
         val before = listOf(if (fields.isEmpty()) "" else "---\n${fields.joinToString("\n")}\n---", if (title.isEmpty()) "" else "# $title")

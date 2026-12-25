@@ -97,8 +97,8 @@ fun readMarkdown(name: String, text: String, hasFile: (String) -> Boolean = { fa
     val type = if (wanted == COUNTER && full.all(COUNT::matches)) {
         rows = full.map { COUNT.matchEntire(it)!!.groupValues }.map { (_, row, count) -> Content.Row(row.trim(), JsonPrimitive(count.toLong())) }
         COUNTER
-    } else if (wanted != TEXT && (full.isNotEmpty() || wanted == CHECKLIST) && full.all(TASK_LINE::matches)) {
-        rows = full.map { TASK_LINE.matchEntire(it)!!.groupValues }.map { (_, box, row) -> Content.Row(row.trim(), JsonPrimitive(box != " ")) }
+    } else if (wanted != TEXT && (full.isNotEmpty() || wanted == CHECKLIST) && full.all(ONLY_TASK::matches)) {
+        rows = full.map { ONLY_TASK.matchEntire(it)!!.groupValues }.map { (_, box, row) -> Content.Row(row.trim(), JsonPrimitive(box != " ")) }
         CHECKLIST
     } else {
         body = lines.joinToString("\n").trimEnd()
