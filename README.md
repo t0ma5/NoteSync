@@ -143,9 +143,9 @@ list the square ticks a row; a tap on the text or the title opens the note. Long
 
 ## Licence
 
-Copyright (C) 2026 t0ma5. NoteSync is free software under the [GNU General Public License, version 3](LICENSE): you may use,
-change and share it, and what you publish of it has to stay under the same licence, with its source code. It comes without
-any warranty.
+Copyright (C) 2026 t0ma5. NoteSync is free software under the [GNU Affero General Public License, version 3](LICENSE): you
+may use, change and share it. What you publish of it has to stay under the same licence, with its source code, and whoever
+runs a changed server for others has to offer them its code too. It comes without any warranty.
 
 Parts by others keep their own licences: the font Montserrat (SIL Open Font License 1.1, `extension/fonts/OFL.txt`) and the
 QR code generator by Kazuhiko Arase (MIT, `extension/vendor/qrcode.js`).
