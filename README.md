@@ -2,6 +2,9 @@
 
 Notes and checklists that sync, encrypted, between an Android app and a browser extension.
 
+Both work on their own, without an account. To sync them you need a server of your own: a Cloudflare Worker, which fits
+the free plan (see [Deploy the server](#deploy-the-server)), or a pairing code from someone who has one.
+
 ![The same notes in the toolbar window of the browser and in the Android app](docs/pictures/sync.png)
 
 ![Three phones: a checklist, a text note with Markdown, and the widget on the home screen](docs/pictures/phone.png)
@@ -20,13 +23,21 @@ Notes and checklists that sync, encrypted, between an Android app and a browser 
 
 ## Install the extension
 
-`brave://extensions` → Developer mode → Load unpacked → the `extension` folder. After changing a file, reload it there.
-Notes stay in the browser until sync is set up, so removing the extension deletes them: save a backup first.
+For Brave, Chrome and other browsers built on Chromium 125 or later.
+
+1. Download `NoteSync-extension_<version>.zip` from the [newest release](https://github.com/t0ma5/NoteSync/releases/latest)
+   and unpack it into a folder that stays where it is.
+2. `brave://extensions` or `chrome://extensions` → Developer mode → Load unpacked → that folder.
+
+To update, replace the files in the same folder and press reload there. Don't remove the extension: notes stay in the
+browser until sync is set up, so that deletes them. Save a backup first. With the code from this repository, load the
+`extension` folder instead.
 
 ## Install the Android app
 
-Built on GitHub: Actions → Android → the newest run → `NoteSync_<version>` (needs a login). It works without Google Play
-services.
+Download `NoteSync_<version>.apk` from the [newest release](https://github.com/t0ma5/NoteSync/releases/latest) and open it on
+the phone. It needs Android 8 or later, and works without Google Play services. A newer version installs over the old one
+and keeps the notes. Every build in between is under Actions → Android (needs a login).
 
 ## How the server works
 
@@ -80,6 +91,8 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
 
 ## Extras
 
+- **Three kinds of notes:** texts with Markdown, checklists and counters. A list pasted into a checklist becomes one row for
+  each line. Tasks in a text, written `- [ ] Milk`, can be ticked in View.
 - **Images:** paste a screenshot into a note in the browser (Ctrl+V), drop a file, or choose Add image in the menu. Without
   an open note it makes a new one. In Android: note menu → Add image or Paste image, or share it from another app. Large
   ones are made smaller first (2000 pixels, about 1.5 MB at most), so this is not a place for original photos. They show
@@ -89,7 +102,7 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
 - **Saving from the web:** in the browser, right-click a marked text, a link, an image or a page → Save to NoteSync.
   Everything from one page goes into one note, with its address and the tag `saved`, so the filter shows all of it. In
   Android, share text, a link or an image from any app to NoteSync and choose a note, or a new one. Nothing is read from
-  a page before you choose Save there. Marked text keeps its links, headings and lists. On the phone, marked text can also
+  a page before you choose Save there or press the keys for it. Marked text keeps its links, headings and lists. On the phone, marked text can also
   be saved from the menu that Android shows for it → NoteSync.
 - **Keys** (browser): Alt+N opens the notes on any page, Alt+S saves the marked text, or the whole page when nothing is
   marked. Menu → Keyboard shortcuts changes them.
@@ -117,7 +130,7 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
   encrypted.
 - **Import** takes backups, and Markdown: single `.md` files, or a zip such as that of the export or of an Obsidian vault. In
   the browser they can also be dropped on the window. The first heading or the name of the file becomes the title, a file
-  with nothing but tasks a checklist, and `tags` at the start of a file are kept; other fields there are not. Images are
+  with nothing but tasks a checklist. Of the fields at the start of a file, `tags` and `title` are kept. Images are
   only found in a zip. A note that is here already is not added again.
 - **Weekly backup:** a file in the folder for downloads, under `NoteSync`. It can be turned off in the menu. It runs
   when the notes are opened, and needs Android 10 or later on the phone. Older files are not deleted.
