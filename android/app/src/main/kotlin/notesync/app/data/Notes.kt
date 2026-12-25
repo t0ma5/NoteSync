@@ -10,6 +10,8 @@ import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 const val TEXT = "text"
 const val CHECKLIST = "checklist"
@@ -27,6 +29,7 @@ private const val STAMP_TIME = 13
 data class Entry(val record: Record, val seq: Long = 0, val dirty: Boolean = true, val base: Field? = null, val space: String? = null)
 
 private val LINK = Regex("""\[\[([^\[\]\n]+)\]\]""")
+private val LINE_BREAK = Regex("""\s*\n\s*""")
 // The tag of what was saved from the web, in the extension too
 private const val SAVED = "saved"
 private val ADDRESS = Regex("""https?://\S""", RegexOption.IGNORE_CASE)
@@ -139,9 +142,9 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     fun hasTag(note: Record, tag: String) = tagsOf(note).any { it.equals(tag, ignoreCase = true) }
     fun tags(): List<String> = list().flatMap(::tagsOf).distinctBy { it.lowercase() }.sortedWith(String.CASE_INSENSITIVE_ORDER)
 
-    fun matches(note: Record, words: String): Boolean = words.isBlank() ||
-        (listOf(note.text("title"), note.text("body")) + note.list("tags") + rows(note.id).map { it.text("text") })
-            .any { it.contains(words.trim(), ignoreCase = true) }
+    // words: see searchWords
+    fun matches(note: Record, words: List<String>): Boolean = words.isEmpty() ||
+        hasWords(listOf(note.text("title"), note.text("body")) + note.list("tags").map { "#$it" } + rows(note.id).map { it.text("text") }, words)
 
     // Writing
 
@@ -217,8 +220,54 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         ).id
     }
 
+    // Notes from files, above all others and in the same order. Returns the new ids. One that is here already, with the
+    // same title and content and as many images, is left out: null.
+    fun addNotes(pages: List<Page>): List<String?> {
+        fun keyOf(content: Content, images: Int) = listOf(content.title, content.body?.trim(), content.rows.map { it.text.trim() to it.state }, images)
+        val known = records("note").filter { it.number("trashed") == 0L }.mapNotNull { note -> contentOf(note.id)?.let { keyOf(it, imagesOf(note.id).size) } }.toMutableSet()
+        // Without a word only the images tell notes apart. The export names them by their id.
+        fun isOwn(path: String) = get(path.substringAfterLast('/').substringBefore('.')) != null
+        var first = records("note").map { it.text("order") }.filter { it.isNotEmpty() }.minOrNull()
+        val created = System.currentTimeMillis()
+        val new = mutableListOf<Entry>()
+        val ids = pages.asReversed().map { page ->
+            val (title, body, rows) = page.content
+            val key = keyOf(page.content, page.images.size)
+            val hasWords = title.isNotEmpty() || !body.isNullOrBlank() || rows.isNotEmpty()
+            if (key in known && (page.images.isEmpty() || hasWords || page.images.all(::isOwn))) {
+                return@map null
+            }
+            if (page.images.isEmpty()) {
+                known += key
+            }
+            first = orderBetween("", first)
+            val values = mapOf(
+                "type" to page.type, "title" to title, "tags" to page.tags, "pinned" to false, "order" to first, "created" to created, "trashed" to 0,
+            )
+            val note = Record(newId(), "note").with(if (body == null) values else values + ("body" to body), clock)
+            new += Entry(note)
+            var order = ""
+            for (row in rows) {
+                order = orderBetween(order, null)
+                val state = if (page.type == COUNTER) "count" else "done"
+                new += Entry(Record(newId(), "item").with(mapOf("note" to note.id, "text" to row.text, state to row.state, "order" to order, "created" to created), clock))
+            }
+            note.id
+        }
+        put(new)
+        return ids.reversed()
+    }
+
     // One row for each line
     fun addRows(noteId: String, text: String) {
+        val note = get(noteId)
+        if (note?.text("type") == TEXT) {
+            // It was a list when this was typed
+            if (text.isNotBlank()) {
+                update(noteId, "body" to listOf(note.text("body"), text.trim()).filter { it.isNotEmpty() }.joinToString("\n"))
+            }
+            return
+        }
         val isCounter = get(noteId)?.text("type") == COUNTER
         var last = rows(noteId).lastOrNull()?.text("order").orEmpty()
         put(rowsIn(text).map { (row, done) ->
@@ -277,10 +326,37 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         return next
     }
 
+    // Rows that another device added to a list before it heard that the list had become a text. A text doesn't show them,
+    // so they become tasks in it. Only after a sync: in the middle of one the text can be there before its old rows are gone.
+    fun showHiddenRows() {
+        for ((id, hidden) in records("item").sortedWith(byOrder).groupBy { it.text("note") }) {
+            val note = get(id)?.takeIf { it.text("type") == TEXT } ?: continue
+            val body = note.text("body")
+            val there = rowsIn(body, isNote = true).map { it.first }.toSet()
+            val missing = hidden.filter { it.text("text").isNotBlank() && it.text("text").trim() !in there }
+                .map { "- [${if (it.flag("done")) "x" else " "}] ${it.text("text").trim()}" }
+            val shown = listOfNotNull(changed(id, mapOf("body" to (listOf(body) + missing).filter { it.isNotEmpty() }.joinToString("\n"))))
+            put(shown + hidden.mapNotNull { changed(it.id, mapOf("gone" to true)) })
+        }
+    }
+
     // The note that [[name]] links to
     fun findByTitle(name: String): Record? {
         val wanted = linkName(name).lowercase()
         return records("note").filter { it.number("trashed") == 0L && linkName(it.text("title")).lowercase() == wanted }.minWithOrNull(byOrder)
+    }
+
+    // The notes with a link to this one. name: its title, as the links have it.
+    fun linksTo(id: String, name: String): List<Record> {
+        val wanted = linkName(name).lowercase()
+        // Of several notes with one title, links open the first
+        if (wanted.isEmpty() || (findByTitle(name)?.id ?: id) != id) {
+            return emptyList()
+        }
+        return records("note").filter { note ->
+            note.id != id && note.number("trashed") == 0L && note.text("type") == TEXT &&
+                "[[" in note.text("body") && LINK.findAll(note.text("body")).any { linkName(it.groupValues[1]).lowercase() == wanted }
+        }.sortedWith(byOrder)
     }
 
     // Links follow a note that got a new title. Not in shared notes: there they may mean a note of someone else.
@@ -386,15 +462,43 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         }
     }
 
-    // What is there now becomes a version as well, so this can be undone the same way
+    // A text becomes a checklist with a row for each line, and a checklist a text with a task for each row. Everything else
+    // about the note stays. Returns what it was, for restore().
+    fun convert(id: String): Content {
+        val note = get(id)!!
+        val before = contentOf(id)!!
+        val body = note.text("body")
+        val rows = rows(id)
+        if (note.text("type") == TEXT) {
+            // Rows in a text: another device added them before it heard that this is no list anymore
+            val all = rows.map { it.text("text") to it.flag("done") } + rowsIn(body, isNote = true)
+            restore(id, Content(before.title, null, all.map { (text, done) -> Content.Row(text, json(done)) }))
+        } else {
+            val tasks = rows.map { "- [${if (it.flag("done")) "x" else " "}] ${it.text("text").replace(LINE_BREAK, " ")}" }
+            restore(id, Content(before.title, (listOf(body) + tasks).filter { it.isNotEmpty() }.joinToString("\n")))
+        }
+        return before
+    }
+
+    // What is there now becomes a version as well, so this can be undone the same way. The old one may be from when a list
+    // was a text.
     fun restore(id: String, old: Content) {
+        val before = get(id) ?: return
         versions[id] = versionsOf(id).copy(edited = 0)
-        val note = changed(id, mapOf("title" to old.title) + if (old.body != null) mapOf("body" to old.body) else emptyMap())
+        val wasText = before.text("type") == TEXT
+        val type = when {
+            old.body != null -> TEXT
+            old.rows.isNotEmpty() -> if (old.rows.first().state.jsonPrimitive.booleanOrNull == null) COUNTER else CHECKLIST
+            else -> if (wasText) CHECKLIST else before.text("type")
+        }
+        val body = if (old.body == null && before.text("body").isEmpty()) emptyMap<String, String>() else mapOf("body" to old.body.orEmpty())
+        val values = mapOf("title" to old.title, "type" to type) + body
         if (old.body != null) {
-            put(listOfNotNull(note))
+            put(listOfNotNull(changed(id, values)) + if (wasText) emptyList() else rows(id).mapNotNull { changed(it.id, mapOf("gone" to true)) })
             return
         }
-        val state = if (get(id)?.text("type") == COUNTER) "count" else "done"
+        val note = changed(id, values)
+        val state = if (type == COUNTER) "count" else "done"
         var order = ""
         val rows = old.rows.map { row ->
             order = orderBetween(order, null)
@@ -600,7 +704,14 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
                 merged = merged.with(mapOf("body" to text), clock)
             } else {
                 val loser = if (merged.f["body"] == mine) remote else entry.record
-                second = Record(newId(), "note").with(loser.f.mapValues { it.value.value } + ("conflictOf" to remote.id), clock)
+                var values: Map<String, Any?> = loser.f.mapValues { it.value.value } + ("conflictOf" to remote.id)
+                val kept = merged.text("body")
+                // A list has no text to show, so when one side made a list of the note, the text of the other goes into the second one
+                if (merged.text("type") in listOf(CHECKLIST, COUNTER) && kept.isNotEmpty()) {
+                    values = values + mapOf("type" to TEXT, "body" to listOf(loser.text("body"), kept).filter { it.isNotEmpty() }.joinToString("\n\n"))
+                    merged = merged.with(mapOf("body" to ""), clock)
+                }
+                second = Record(newId(), "note").with(values, clock)
             }
         }
         return listOfNotNull(Entry(merged, seq, merged != remote, theirs, space), second?.let { Entry(it) })

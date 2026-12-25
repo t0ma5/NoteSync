@@ -91,6 +91,12 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
   Android, share text, a link or an image from any app to NoteSync and choose a note, or a new one. Nothing is read from
   a page before you choose Save there. Marked text keeps its links, headings and lists. On the phone, marked text can also
   be saved from the menu that Android shows for it → NoteSync.
+- **Keys** (browser): Alt+N opens the notes on any page, Alt+S saves the marked text, or the whole page when nothing is
+  marked. Menu → Keyboard shortcuts changes them.
+- **Search:** finds notes that have all the words, in any order and place. Capitals and accents make no difference, so
+  `aakkoset` finds `Ääkköset`. The places are marked in the list.
+- **From a text to a checklist and back:** note menu → Make it a checklist, or Make it a note. Each line becomes a row, and
+  each row a task. Pin, tags, images, reminder and sharing stay.
 - **Tags:** write `#work` anywhere in a note, or use the field for tags under it. The filter above the list shows them.
   Tags in quotes and code don't count.
 - **Shortcuts** (Android): long press on the app icon → New note, New checklist or Search.
@@ -101,13 +107,18 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
 - **Reminders that repeat:** every day, week, month or year. After Done it comes back at the next time, and a checklist is
   unchecked then.
 - **Links between notes:** type `[[` in a text note and choose one, or note menu → Link to a note. It is written `[[Title]]` and
-  can be tapped in View. When the other note gets a new title, links to it follow, except those in shared notes.
+  can be tapped in View. When the other note gets a new title, links to it follow, except those in shared notes. Under a note,
+  Linked from shows the notes that have a link to it.
 - **App lock** (Android menu): asks for the fingerprint, face or PIN of the phone, at the start and after a minute in the
   background. Widgets still show their note.
 - **Older versions:** note menu → Older versions. One is kept when a note is changed again after 10 minutes, or when a
   lot is deleted at once; up to 20 for each note. Every device keeps its own, they are not synced.
 - **Export as Markdown:** a zip with one file for each note, and the images, to be read without this app. It is not
   encrypted.
+- **Import** takes backups, and Markdown: single `.md` files, or a zip such as that of the export or of an Obsidian vault. In
+  the browser they can also be dropped on the window. The first heading or the name of the file becomes the title, a file
+  with nothing but tasks a checklist, and `tags` at the start of a file are kept; other fields there are not. Images are
+  only found in a zip. A note that is here already is not added again.
 - **Weekly backup:** a file in the folder for downloads, under `NoteSync`. It can be turned off in the menu. It runs
   when the notes are opened, and needs Android 10 or later on the phone. Older files are not deleted.
 

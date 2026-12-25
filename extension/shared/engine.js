@@ -7,8 +7,9 @@
 // themselves about the note, such as the pin.
 import { decryptRecord, deriveKeys, encryptRecord, fromBase64Url, newVaultKey, sha256, toBase64Url, toHex } from './crypto.js'
 import {
-  checkRecord, compareOrder, getField, isGone, linkName, mergeRecords, mergeText, newId, nextTime, orderBetween, sameRecord, stampDevice, withFields
+  checkRecord, compareOrder, getField, isGone, linkName, mergeRecords, mergeText, newId, nextTime, orderBetween, rowsIn, sameRecord, stampDevice, withFields
 } from './records.js'
+import { readContents } from './versions.js'
 
 const MAX_PUSH = 100
 const MAX_PUSH_CHARS = 1_500_000
@@ -17,6 +18,7 @@ const MAX_RECORD_CHARS = 1_500_000
 const MAX_ROUNDS = 200
 const MAX_SHARES = 40
 const OWN_FIELDS = ['pinned', 'order', 'tags', 'trashed', 'readOnly', 'remind', 'repeat']
+const LINK = /\[\[([^[\]\n]+)\]\]/g
 
 const BIN_DAYS = 30
 // The server takes this many people at once
@@ -42,6 +44,17 @@ function secondVersion(noteId, loser, clock) {
   return withFields({ id: newId(), kind: 'note', f: {} }, { ...valuesOf(loser), conflictOf: noteId }, clock)
 }
 
+// Both texts of a note, when they can't be put together: the merged record, and the text that lost as a second note. A
+// list has no text to show, so when one side made a list of the note, the text of the other side goes into the second one.
+function keepBoth(merged, loser, clock) {
+  const text = merged.f.body[0]
+  if ((getField(merged, 'type') ?? 'text') === 'text' || !text) {
+    return [merged, secondVersion(merged.id, loser, clock)]
+  }
+  const second = withFields(loser, { type: 'text', body: [loser.f.body[0], text].filter(Boolean).join('\n\n') }, clock)
+  return [withFields(merged, { body: '' }, clock), secondVersion(merged.id, second, clock)]
+}
+
 // The same record from two places on one device: an open window, and what is stored. seen = the stored body this
 // place read last. Returns the merged record, and a second one when a text had to be kept twice.
 export function mergeCopies(mine, stored, seen, clock) {
@@ -53,9 +66,11 @@ export function mergeCopies(mine, stored, seen, clock) {
     return { record, copy: null }
   }
   const text = mergeText(seen?.[0] ?? '', a[0], b[0])
-  return text === null
-    ? { record, copy: secondVersion(record.id, record.f.body[1] === a[1] ? stored : mine, clock) }
-    : { record: withFields(record, { body: text }, clock), copy: null }
+  if (text !== null) {
+    return { record: withFields(record, { body: text }, clock), copy: null }
+  }
+  const [kept, copy] = keepBoth(record, record.f.body[1] === a[1] ? stored : mine, clock)
+  return { record: kept, copy }
 }
 
 // An entry: record, seq (the server's number of the version it is built on, 0 = never sent), dirty (has unsent changes),
@@ -156,11 +171,80 @@ export class Engine {
     })
   }
 
-  // Puts an older version in the place of what is there now, see versions.js
+  // Notes from files, above all others and in the same order: { title, type, body or rows, tags, images } each, with the
+  // path as the first part of each image. Returns the new ids. One that is here already, with the same title and content
+  // and as many images, is left out: null.
+  async addNotes(list) {
+    const keyOf = ({ title, body, rows }, images) => JSON.stringify([title, body?.trim() ?? rows.map(({ text, done, count }) => [text.trim(), count ?? done]), images])
+    const counts = Map.groupBy(this.records('image'), image => getField(image, 'note'))
+    const known = new Set([...readContents(this)].filter(([id]) => !getField(this.get(id), 'trashed')).map(([id, content]) => keyOf(content, counts.get(id)?.length ?? 0)))
+    // Without a word only the images tell notes apart. The export names them by their id.
+    const isOwn = ([path]) => Boolean(this.get(path.split('/').at(-1).split('.')[0]))
+    let first = this.records('note').map(note => getField(note, 'order') ?? '').filter(Boolean).sort()[0] ?? null
+    const created = Date.now()
+    const saved = []
+    const make = (kind, values) => {
+      const record = withFields({ id: newId(), kind, f: {} }, values, this.clock)
+      this.#add(record)
+      saved.push(record.id)
+      return record.id
+    }
+    const ids = []
+    for (const note of list.toReversed()) {
+      const { title, type, body, rows = [], tags, images = [] } = note
+      const key = keyOf(note, images.length)
+      if (known.has(key) && (images.length === 0 || title || body?.trim() || rows.length > 0 || images.every(isOwn))) {
+        ids.unshift(null)
+        continue
+      }
+      if (images.length === 0) {
+        known.add(key)
+      }
+      first = orderBetween('', first)
+      const id = make('note', { type, title, ...(type === 'text' ? { body } : {}), tags, pinned: false, order: first, created, trashed: 0 })
+      let order = ''
+      for (const row of rows) {
+        order = orderBetween(order, null)
+        make('item', { note: id, ...row, order, created })
+      }
+      ids.unshift(id)
+    }
+    if (saved.length > 0) {
+      await this.save(saved)
+    }
+    return ids
+  }
+
+  // A text becomes a checklist with a row for each line, and a checklist a text with a task for each row. Everything else
+  // about the note stays. Resolves to what it was, for restore().
+  async convert(id) {
+    const note = this.get(id)
+    const [title, body] = [getField(note, 'title') ?? '', getField(note, 'body') ?? '']
+    const rows = this.records('item').filter(item => getField(item, 'note') === id).sort(compareOrder)
+      .map(row => ({ text: getField(row, 'text') ?? '', done: Boolean(getField(row, 'done')) }))
+    if ((getField(note, 'type') ?? 'text') === 'text') {
+      // Rows in a text: another device added them before it heard that this is no list anymore
+      await this.restore(id, { title, rows: [...rows, ...rowsIn(body, true)] })
+      return { title, body }
+    }
+    const tasks = rows.map(({ text, done }) => `- [${done ? 'x' : ' '}] ${text.replace(/\s*\n\s*/g, ' ')}`)
+    await this.restore(id, { title, body: [body, ...tasks].filter(Boolean).join('\n') })
+    return { title, rows }
+  }
+
+  // Puts an older version in the place of what is there now, see versions.js. It may be from when a list was a text.
   async restore(id, { title, body, rows }) {
-    const changed = this.#change(id, { title, ...(rows ? {} : { body }) })
-    if (rows) {
+    const note = this.get(id)
+    if (!note || isGone(note)) {
+      return
+    }
+    const before = getField(note, 'type') ?? 'text'
+    const type = !rows ? 'text' : rows.length > 0 ? ('count' in rows[0] ? 'counter' : 'checklist') : before === 'text' ? 'checklist' : before
+    const changed = this.#change(id, { title, type, ...(!rows ? { body } : getField(note, 'body') ? { body: '' } : {}) })
+    if (rows || before !== 'text') {
       changed.push(...this.records('item').filter(item => getField(item, 'note') === id).flatMap(item => this.#change(item.id, { gone: true })))
+    }
+    if (rows) {
       let order = ''
       for (const row of rows) {
         order = orderBetween(order, null)
@@ -281,6 +365,18 @@ export class Engine {
       .sort(compareOrder)[0]
   }
 
+  // The notes with a link to this one. name: its title, as the links have it.
+  linksTo(id, name) {
+    const wanted = linkName(name).toLowerCase()
+    const target = wanted && this.findByTitle(name)
+    // Of several notes with one title, links open the first
+    if (!wanted || (target && target.id !== id)) {
+      return []
+    }
+    return this.records('note').filter(note => note.id !== id && !getField(note, 'trashed') && (getField(note, 'type') ?? 'text') === 'text' &&
+      getField(note, 'body')?.includes('[[') && [...getField(note, 'body').matchAll(LINK)].some(([, link]) => linkName(link).toLowerCase() === wanted)).sort(compareOrder)
+  }
+
   // Links follow a note that got a new title. Not in shared notes: there they may mean a note of someone else.
   async renameLinks(oldTitle, newTitle) {
     const [from, to] = [linkName(oldTitle), linkName(newTitle)]
@@ -291,7 +387,7 @@ export class Engine {
     const ids = []
     for (const note of this.records('note')) {
       const body = getField(note, 'body') ?? ''
-      const changed = body.replace(/\[\[([^[\]\n]+)\]\]/g, (link, name) => linkName(name).toLowerCase() === from.toLowerCase() ? `[[${to}]]` : link)
+      const changed = body.replace(LINK, (link, name) => linkName(name).toLowerCase() === from.toLowerCase() ? `[[${to}]]` : link)
       if (changed !== body && !this.isShared(note.id)) {
         ids.push(...this.#change(note.id, { body: changed }))
       }
@@ -416,6 +512,23 @@ export class Engine {
   async deleteLostRows() {
     const isLost = item => isGone(this.get(getField(item, 'note')) ?? { f: {} })
     await this.updateAll(['item', 'image'].flatMap(kind => this.records(kind)).filter(isLost).map(record => record.id), { gone: true })
+  }
+
+  // Rows that another device added to a list before it heard that the list had become a text. A text doesn't show them, so
+  // they become tasks in it. Only after a sync: in the middle of one the text can be there before its old rows are gone.
+  async showHiddenRows() {
+    for (const [id, rows] of Map.groupBy(this.records('item').sort(compareOrder), item => getField(item, 'note'))) {
+      const note = this.get(id)
+      if (!note || isGone(note) || (getField(note, 'type') ?? 'text') !== 'text') {
+        continue
+      }
+      const body = getField(note, 'body') ?? ''
+      const there = new Set(rowsIn(body, true).map(({ text }) => text))
+      const missing = rows.filter(row => getField(row, 'text')?.trim() && !there.has(getField(row, 'text').trim()))
+        .map(row => `- [${getField(row, 'done') ? 'x' : ' '}] ${getField(row, 'text').trim()}`)
+      // No await between the two changes and the save: an edit can't slip in between
+      await this.save([...this.#change(id, { body: [body, ...missing].filter(Boolean).join('\n') }), ...rows.flatMap(row => this.#change(row.id, { gone: true }))])
+    }
   }
 
   // Both devices may have imported the same backup before they were connected. Of notes that are exactly the same, the
@@ -697,7 +810,8 @@ export class Engine {
       if (text !== null) {
         merged = withFields(merged, { body: text }, this.clock)
       } else {
-        const second = secondVersion(remote.id, merged.f.body[1] === mine[1] ? remote : entry.record, this.clock)
+        const [kept, second] = keepBoth(merged, merged.f.body[1] === mine[1] ? remote : entry.record, this.clock)
+        merged = kept
         this.state.entries[second.id] = { record: second, seq: 0, dirty: true, base: null }
         copy = second.id
       }

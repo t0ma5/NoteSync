@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { decryptRecord, deriveKeys, encryptRecord, makeCode, newVaultKey, PAIRING, readCode, SHARING, toHex } from '../extension/shared/crypto.js'
-import { checkRecord, Clock, mergeText, newId, orderBetween, rowsIn, tagsIn } from '../extension/shared/records.js'
+import { checkRecord, Clock, hasWords, linesWith, marksIn, mergeText, newId, orderBetween, rowsIn, searchWords, tagsIn } from '../extension/shared/records.js'
 import { makeServer } from './helpers.js'
 
 test('a record opens only with its key and its id, and not when changed', async () => {
@@ -52,7 +52,7 @@ test('fixed values', async () => {
   if (!existsSync(file)) {
     writeFileSync(file, JSON.stringify(actual, null, 2) + '\n')
   }
-  const { tags, rows, records, ...expected } = JSON.parse(readFileSync(file, 'utf8'))
+  const { tags, rows, noteRows, search, lines, files, records, ...expected } = JSON.parse(readFileSync(file, 'utf8'))
   assert.deepEqual(actual, expected)
 })
 
@@ -81,6 +81,25 @@ test('rows of a pasted list', () => {
   for (const [text, expected] of rows) {
     assert.deepEqual(rowsIn(text).map(({ text, done }) => [text, done]), expected, text)
   }
+})
+
+const vectors = JSON.parse(readFileSync(new URL('./shared/vectors.json', import.meta.url), 'utf8'))
+
+test('the rows a text note becomes', () => {
+  for (const [text, expected] of vectors.noteRows) {
+    assert.deepEqual(rowsIn(text, true).map(({ text, done }) => [text, done]), expected, text)
+  }
+})
+
+test('searching: words in any order, without accents', () => {
+  for (const [texts, typed, isFound, marks] of vectors.search) {
+    assert.equal(hasWords(texts, searchWords(typed)), isFound, typed)
+    assert.deepEqual(marksIn(texts[0], searchWords(typed)), marks, typed)
+  }
+  for (const [lines, typed, shown] of vectors.lines) {
+    assert.deepEqual(linesWith(lines, searchWords(typed)), shown, typed)
+  }
+  assert.ok(hasWords(['x'], searchWords(' ')))
 })
 
 test('order keys stay sorted and short', () => {

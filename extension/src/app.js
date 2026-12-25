@@ -1,8 +1,9 @@
 import { cleanImages } from '../shared/images.js'
-import { compareOrder, getField, linkName, newId, orderBetween, rowsIn, tagsIn } from '../shared/records.js'
+import { compareOrder, getField, hasWords, linesWith, linkName, marksIn, newId, orderBetween, rowsIn, searchWords, tagsIn } from '../shared/records.js'
 import { importBackup, LOCKED, needsPassword, openTomatoBackup } from './backup.js'
 import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
-import { askNote, askReminder, backupIfDue, isBackupOn, isDue, remindTime, saveBackup, saveMarkdown, setBackupOn, showTime, showVersions } from './extras.js'
+import { askNote, askReminder, backupIfDue, convertNote, isBackupOn, isDue, remindTime, saveBackup, saveMarkdown, setBackupOn, showTime, showVersions } from './extras.js'
+import { importMarkdown, isMarkdown } from './import.js'
 import { renderMarkdown, setTask } from './markdown.js'
 import { addImages, forgetImages, isImage, showImages } from './pictures.js'
 import { openNotes, tellBackground } from './storage.js'
@@ -46,7 +47,7 @@ const sortedNotes = () => engine.records('note').filter(note => !isTrashed(note)
   .sort((a, b) => Number(isPinned(b)) - Number(isPinned(a)) || compareOrder(a, b))
 
 function visibleNotes() {
-  const words = search.value.trim().toLowerCase()
+  const words = searchWords(search.value)
   const notes = showBin
     ? engine.records('note').filter(isTrashed).sort((a, b) => getField(b, 'trashed') - getField(a, 'trashed'))
     : sortedNotes()
@@ -54,8 +55,8 @@ function visibleNotes() {
     if (!showBin && filter && !allTagsOf(note).some(tag => isTag(tag, filter))) {
       return false
     }
-    return !words || [titleOf(note), getField(note, 'body') ?? '', ...tagsOf(note), ...rowsOf(note.id).map(row => getField(row, 'text') ?? '')]
-      .some(text => text.toLowerCase().includes(words))
+    return words.length === 0 ||
+      hasWords([titleOf(note), getField(note, 'body') ?? '', ...tagsOf(note).map(tag => `#${tag}`), ...rowsOf(note.id).map(row => getField(row, 'text') ?? '')], words)
   })
 }
 
@@ -98,6 +99,12 @@ async function createNote(type) {
 
 async function addRows(noteId, text) {
   const type = typeOf(engine.get(noteId))
+  if (type === 'text') {
+    // It was a list when this was typed
+    await engine.update(noteId, { body: [getField(engine.get(noteId), 'body'), text.trim()].filter(Boolean).join('\n') })
+    refreshNow()
+    return
+  }
   let last = rowsOf(noteId).map(row => getField(row, 'order') ?? '').sort().at(-1) ?? ''
   // All in one go: the toolbar window can close right after
   await engine.createAll('item', rowsIn(text).map(({ text: row, done }) => {
@@ -182,10 +189,28 @@ async function followLink(name) {
     showMessage(`There is no note called “${name}”`)
     return
   }
-  if (note.id !== open?.id) {
+  goTo(note.id)
+}
+
+// From one note to another, so Back leads to where it was
+function goTo(id) {
+  if (id !== open?.id) {
     const cameFrom = open ? [...open.cameFrom, open.id] : []
-    openEditor(note.id)
+    openEditor(id)
     open.cameFrom = cameFrom
+  }
+}
+
+// The notes with a link to the open one
+function showLinked() {
+  // Links get a new title when the note is closed
+  const linked = engine.linksTo(open.id, open.firstTitle || titleOf(engine.get(open.id)))
+  const looks = JSON.stringify(linked.map(note => [note.id, note.f.title, note.f.body]))
+  if (open.linked.dataset.looks !== looks) {
+    open.linked.dataset.looks = looks
+    open.linked.hidden = linked.length === 0
+    open.linked.replaceChildren(h('div', { className: 'caps' }, 'Linked from'),
+      ...linked.map(note => h('button', { type: 'button', onclick: () => goTo(note.id) }, nameOf(note))))
   }
 }
 
@@ -267,6 +292,28 @@ function nameOf(note) {
   return words || h('span', { className: 'untitled' }, 'Untitled')
 }
 
+// A text with the words of the search marked, for an element
+function marked(text, words) {
+  if (typeof text !== 'string') {
+    return [text]
+  }
+  const parts = []
+  let at = 0
+  for (const [start, end] of marksIn(text, words)) {
+    parts.push(text.slice(at, start), h('mark', {}, text.slice(start, end)))
+    at = end
+  }
+  return [...parts, text.slice(at)].filter(Boolean)
+}
+
+// Where the words of the search are in a note, besides its name
+function hits(note, words) {
+  const name = nameOf(note)
+  const lines = [...(getField(note, 'body') ?? '').split('\n'), ...rowsOf(note.id).map(row => getField(row, 'text') ?? ''), ...tagsOf(note).map(tag => `#${tag}`)]
+  const found = linesWith(lines, words).filter(line => line !== name)
+  return found.length > 0 && h('ul', { className: 'hits' }, ...found.map(line => h('li', {}, ...marked(line, words))))
+}
+
 function pinnedContent(note) {
   if (typeOf(note) === 'text') {
     const body = getField(note, 'body')
@@ -304,6 +351,7 @@ function pinnedContent(note) {
 
 function buildEntry(note) {
   const info = noteInfo(note)
+  const words = searchWords(search.value)
   const open = () => showBin ? null : openEditor(note.id)
   return h('article', {
     className: 'note',
@@ -316,9 +364,9 @@ function buildEntry(note) {
     }
   },
   h('h2', {},
-    h('button', { type: 'button', onclick: open, disabled: showBin }, nameOf(note)),
+    h('button', { type: 'button', onclick: open, disabled: showBin }, ...marked(nameOf(note), words)),
     info && h('span', { className: 'note-info' }, info)),
-  !showBin && isPinned(note) && pinnedContent(note),
+  words.length > 0 ? hits(note, words) : !showBin && isPinned(note) && pinnedContent(note),
   showBin && h('div', { className: 'actions' },
     h('button', { type: 'button', className: 'text-button', onclick: () => change(note.id, { trashed: 0 }) }, 'Restore'),
     h('button', { type: 'button', className: 'text-button danger', onclick: () => deleteForGood([note]) }, 'Delete')))
@@ -330,7 +378,7 @@ function renderList() {
   const notes = visibleNotes()
   const focused = document.activeElement?.dataset?.key
   const wanted = notes.map(note => {
-    const looks = JSON.stringify([showBin, isDue(note), imagesOf(note.id).length, note.f, rowsOf(note.id).map(row => [row.id, row.f])])
+    const looks = JSON.stringify([showBin, searchWords(search.value), isDue(note), imagesOf(note.id).length, note.f, rowsOf(note.id).map(row => [row.id, row.f])])
     const shown = shownEntries.get(note.id)
     if (shown?.looks === looks) {
       return shown.entry
@@ -500,7 +548,8 @@ function openEditor(id, isNew = false) {
     open.title.addEventListener('paste', event => open.title.value || pasteRows(id)(event))
   }
 
-  content.append(open.tags)
+  open.linked = h('div', { className: 'linked' })
+  content.append(open.tags, open.linked)
   editor.replaceChildren(
     h('div', { className: 'bar' },
       iconButton('back', 'Back', goBack), h('span', { className: 'space' }),
@@ -546,6 +595,15 @@ function renderEditor() {
     closeEditor()
     return
   }
+  if (typeOf(note) !== open.type) {
+    // Made into a list or a text, here or on another device
+    const { cameFrom } = open
+    openEditor(open.id)
+    if (open) {
+      open.cameFrom = cameFrom
+    }
+    return
+  }
   const readOnly = Boolean(getField(note, 'readOnly'))
   setValue(open.title, titleOf(note))
   if (document.activeElement !== open.tags) {
@@ -561,6 +619,7 @@ function renderEditor() {
   ].filter(Boolean).join(' ')
   open.notice.hidden = !open.notice.textContent
   showImages(engine, open.id, open.images, readOnly)
+  showLinked()
 
   if (open.type === 'text') {
     const text = getField(note, 'body') ?? ''
@@ -728,6 +787,8 @@ function noteMenu(id) {
     ['Remind me', () => askReminder(engine, id, (remind, repeat) => change(id, { remind, repeat })), remindTime(note) > 0 || undefined],
     !readOnly && ['Add image', () => chooseImage(id)],
     !readOnly && open.type === 'text' && !open.markdown && ['Link to a note', () => insertLink(false)],
+    !readOnly && open.type !== 'counter' && (rowsOf(id).length > 0 || open.add?.value.trim() || rowsIn(getField(note, 'body') ?? '', true).length > 0) &&
+      [open.type === 'text' ? 'Make it a checklist' : 'Make it a note', () => convert(id)],
     !readOnly && ['Older versions', () => showVersions(engine, id, refresh)],
     ['Read only', () => change(id, { readOnly: !readOnly }), readOnly],
     done.length > 0 && !readOnly && null,
@@ -747,6 +808,17 @@ function noteMenu(id) {
       await moveToBin(id)
     }]
   ]
+}
+
+async function convert(id) {
+  // A row that was typed but not confirmed with Enter
+  const text = open.add?.value ?? ''
+  if (text.trim()) {
+    open.add.value = ''
+    keepDraft(id, '')
+    await addRows(id, text)
+  }
+  await convertNote(engine, id, refreshNow)
 }
 
 // The close event can come late, when the next note is already open, so that one must not be taken for the closed one
@@ -831,7 +903,12 @@ document.addEventListener('dragover', event => event.dataTransfer.types.includes
 document.addEventListener('drop', event => {
   if (event.dataTransfer.types.includes('Files')) {
     event.preventDefault()
-    takeImages([...event.dataTransfer.files].filter(isImage))
+    const files = [...event.dataTransfer.files]
+    if (files.some(isMarkdown)) {
+      readFiles(files)
+    } else {
+      takeImages(files.filter(isImage))
+    }
   }
 })
 
@@ -846,6 +923,20 @@ function chooseBackup() {
   $('file').value = ''
   $('file').click()
 }
+
+async function readFiles(files) {
+  const texts = files.filter(isMarkdown)
+  if (texts.length === 0) {
+    await readBackup(files[0])
+    return
+  }
+  const { count, failed } = await importMarkdown(engine, texts)
+  tellBackground('changed')
+  refresh()
+  showMessage(failed > 0 ? `${countNotes(count)}, but something in the files can’t be read` : count > 0 ? countNotes(count) : 'Nothing new in this file')
+}
+
+const countNotes = count => `${count} ${count === 1 ? 'note' : 'notes'} imported`
 
 async function readBackup(file) {
   let text = await file.text()
@@ -870,7 +961,7 @@ async function readBackup(file) {
   }
   tellBackground('changed')
   refresh()
-  showMessage(count === null ? 'This file is not a backup' : count === 0 ? 'Nothing new in this backup' : `${count} ${count === 1 ? 'note' : 'notes'} imported`)
+  showMessage(count === null ? 'This file is not a backup' : count === 0 ? 'Nothing new in this file' : countNotes(count))
 }
 
 // Page
@@ -901,7 +992,7 @@ async function mainMenu() {
       refresh()
     }],
     isAdmin() && ['People', () => showPeople(engine)],
-    ['Import backup', chooseBackup],
+    ['Import', chooseBackup],
     ['Save backup', async () => {
       await saveBackup(engine)
       showMessage(linked() ? 'Saved, encrypted with your pairing code' : 'Saved without encryption: that needs the pairing code of sync')
@@ -920,6 +1011,7 @@ async function mainMenu() {
       localStorage.setItem('theme', isLight ? 'dark' : 'light')
       document.documentElement.dataset.theme = isLight ? 'dark' : 'light'
     }, isLight],
+    ['Keyboard shortcuts', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' })],
     isPopup && ['Open in a tab', () => openTab()]
   ]
 }
@@ -966,7 +1058,7 @@ $('new').addEventListener('click', () => openMenu($('new'), [
   ['Checklist', () => createNote('checklist')],
   ['Counter', () => createNote('counter')]
 ]))
-$('file').addEventListener('change', () => $('file').files[0] && readBackup($('file').files[0]))
+$('file').addEventListener('change', () => $('file').files[0] && readFiles([...$('file').files]))
 $('image-file').addEventListener('change', () => takeImages([...$('image-file').files]))
 search.addEventListener('input', refresh)
 makeSortable(list, {
@@ -989,7 +1081,7 @@ if (location.search === '?sync') {
 } else if (location.search === '?import') {
   // Browsers only open a file dialog after a click
   history.replaceState(null, '', 'app.html')
-  ask({ title: 'Import a backup', text: 'A backup of this app, or one of Tomato Notes.', action: 'Choose file' }).then(yes => yes && chooseBackup())
+  ask({ title: 'Import', text: 'A backup of this app or of Tomato Notes, Markdown files (.md), or a zip of them.', action: 'Choose file' }).then(yes => yes && chooseBackup())
 } else if (location.search.startsWith('?image=')) {
   const id = location.search.slice(7)
   history.replaceState(null, '', 'app.html')

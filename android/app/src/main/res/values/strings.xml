@@ -24,7 +24,6 @@
     <string name="new_checklist">New checklist</string>
 
     <string name="import_short">Import</string>
-    <string name="import_backup">Import backup</string>
     <string name="save_backup">Save backup</string>
     <string name="export_markdown">Export as Markdown</string>
     <string name="exported">Saved as Markdown files. They are not encrypted.</string>
@@ -76,7 +75,8 @@
     <string name="password_text">This backup is encrypted. Type its password.</string>
     <string name="wrong_password">Wrong password, or the file is damaged</string>
     <string name="not_a_backup">This file is not a backup</string>
-    <string name="nothing_new">Nothing new in this backup</string>
+    <string name="nothing_new">Nothing new in this file</string>
+    <string name="imported_partly">%1$s, but something in the files can’t be read</string>
     <plurals name="imported">
         <item quantity="one">%1$d note imported</item>
         <item quantity="other">%1$d notes imported</item>
@@ -195,6 +195,11 @@
     <string name="unlock">Unlock</string>
     <string name="unlock_title">Unlock NoteSync</string>
 
+    <string name="make_checklist">Make it a checklist</string>
+    <string name="make_note">Make it a note</string>
+    <string name="now_checklist">Now a checklist</string>
+    <string name="now_note">Now a note</string>
+    <string name="linked_from">Linked from</string>
     <string name="older_versions">Older versions</string>
     <string name="versions_text">What this note was before it was changed on this phone, or by a sync.</string>
     <string name="versions_none">None yet. A version is kept when you change a note again after a while, or delete a lot at once.</string>

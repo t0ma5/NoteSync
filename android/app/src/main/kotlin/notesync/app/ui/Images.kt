@@ -47,9 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.io.InputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -63,12 +61,12 @@ import notesync.app.data.decodeImage
 import notesync.app.data.imageEnding
 import notesync.app.data.newId
 import notesync.app.data.prepareImage
+import notesync.app.data.readLimited
 import notesync.app.saveToDownloads
 
 private const val IN_NOTE = 1080
 private const val LARGE = 2000
 private const val MAX_ZOOM = 6f
-private const val LARGEST_FILE = 50_000_000
 
 // Whether the clipboard holds an image. What it is gets read only when it is pasted.
 fun Context.hasCopiedImage(): Boolean = clipboard().primaryClipDescription?.let { it.hasMimeType("image/*") && !it.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) } == true
@@ -76,22 +74,6 @@ fun Context.hasCopiedImage(): Boolean = clipboard().primaryClipDescription?.let 
 fun Context.copiedImages(): List<Uri> = clipboard().primaryClip?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } }.orEmpty().filterNotNull()
 
 private fun Context.clipboard() = getSystemService(ClipboardManager::class.java)
-
-// Null when it is so large that it may not fit into memory
-private fun readLimited(input: InputStream): ByteArray? {
-    val out = ByteArrayOutputStream()
-    val part = ByteArray(64 * 1024)
-    while (true) {
-        val count = input.read(part)
-        if (count < 0) {
-            return out.toByteArray()
-        }
-        out.write(part, 0, count)
-        if (out.size() > LARGEST_FILE) {
-            return null
-        }
-    }
-}
 
 private suspend fun Context.readImage(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
     // Another app must not be able to name one of this app's own files

@@ -289,13 +289,91 @@ const HASHTAG = /(?<![^\s(])#(\p{L}[\p{L}\p{N}_-]*)/gu
 const COLOR = /^(?:(?=.*\d)[0-9a-f]{6}|([a-f])\1{2}(?:\1{3})?)$/i
 
 // The rows in a text with one on each line. Several lines are a list from somewhere else: its marks are not part of the
-// rows, and what is ticked there stays ticked.
-export function rowsIn(text) {
-  const lines = text.split(/\r\n|[\r\n\u0085\u2028\u2029]/).map(line => line.trim()).filter(Boolean)
+// rows, and what is ticked there stays ticked. isNote: a whole text note, also with a single line; its headings become rows.
+export function rowsIn(text, isNote = false) {
+  const lines = text.split(/\r\n|[\r\n\u0085\u2028\u2029]/).map(line => line.trim()).filter(line => line && !(isNote && ONLY_MARKS.test(line)))
   return lines.map(line => {
-    const [, box, rest] = lines.length > 1 ? ROW.exec(line) : [null, undefined, line]
+    const [, box, rest] = isNote || lines.length > 1 ? ROW.exec(isNote ? line.replace(/^#{1,6}\s+/, '') : line) : [null, undefined, line]
     return { text: rest, done: box !== undefined && box !== ' ' }
   })
 }
 
+// A line across the page, the start or end of code, or an empty row
+const ONLY_MARKS = /^(?:-{3,}|\*{3,}|_{3,}|```.*|[-*+](?:\s+\[[ xX]\])?)$/
+
 const ROW = /^(?:(?:[-*+•]|\d{1,3}[.)])\s+)?(?:\[([ xX])\]\s+)?(.*)$/
+
+// Searching. Capitals and accents make no difference: "aakkoset" finds "Ääkköset".
+
+const LETTERS = { ı: 'i', ø: 'o', ł: 'l', đ: 'd', æ: 'ae', œ: 'oe', ß: 'ss', ς: 'σ' }
+const fold = text => text.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/[ıøłđæœßς]/g, letter => LETTERS[letter])
+
+// The words of what is typed into a search. All of them have to be somewhere in a note, in any order.
+export const searchWords = text => [...new Set(fold(text).split(/\s+/).filter(Boolean))]
+
+export function hasWords(texts, words) {
+  const all = fold(texts.join('\n'))
+  return words.every(word => all.includes(word))
+}
+
+// Where the words are in a text: [start, end] of each place, in order and never overlapping
+export function marksIn(text, words) {
+  let folded = ''
+  // For each letter of `folded` the part of the text it stands for
+  const parts = []
+  let at = 0
+  for (const letter of text) {
+    const simple = fold(letter)
+    if (!simple && parts.length > 0) {
+      // An accent that is written after its letter
+      parts.at(-1)[1] = at + letter.length
+    }
+    const part = [at, at + letter.length]
+    for (let i = 0; i < simple.length; i++) {
+      parts.push(part)
+    }
+    folded += simple
+    at += letter.length
+  }
+  const found = []
+  for (const word of words) {
+    for (let i = folded.indexOf(word); i >= 0; i = folded.indexOf(word, i + word.length)) {
+      found.push([parts[i][0], parts[i + word.length - 1][1]])
+    }
+  }
+  const marks = []
+  for (const [start, end] of found.sort((a, b) => a[0] - b[0])) {
+    const last = marks.at(-1)
+    if (last && start <= last[1]) {
+      last[1] = Math.max(last[1], end)
+    } else {
+      marks.push([start, end])
+    }
+  }
+  return marks
+}
+
+const MAX_LINES = 3
+const MAX_CHARS = 200
+
+// The first lines with one of the words, without the marks at their start, and cut to what is around the word
+export function linesWith(lines, words) {
+  const found = []
+  for (const line of lines) {
+    if (found.length === MAX_LINES) {
+      break
+    }
+    const text = line.replace(LINE_START, '')
+    if (!words.some(word => fold(text).includes(word))) {
+      continue
+    }
+    const first = marksIn(text, words)[0][0]
+    const space = first > 40 ? text.indexOf(' ', first - 40) : -1
+    const start = first <= 40 ? 0 : space >= 0 && space < first ? space + 1 : first
+    found.push((start > 0 ? '…' : '') + text.slice(start, start + MAX_CHARS).replace(/[\ud800-\udbff]$/, ''))
+  }
+  return found
+}
+
+// Not the # of a tag
+const LINE_START = /^\s*(?:[#>\-*+]+\s+)*(?:\[[ xX]\]\s+)?/

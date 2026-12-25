@@ -73,6 +73,7 @@ async function syncOnce() {
     }
     await engine.load()
     await engine.emptyOldBin()
+    await engine.showHiddenRows()
     await setMeta('imageFailures', engine.imageFailures.size > 0 ? [...engine.imageFailures] : undefined)
     if (result.imagesLeft) {
       setTimeout(sync, WAIT_FOR_IMAGES)
@@ -178,8 +179,9 @@ async function getImage({ srcUrl, frameId }, tab) {
 }
 
 async function saveFrom(info, tab) {
-  const kind = info.menuItemId
   const { selection, linkText, description } = await runInPage(tab, info.frameId, readPage, info.linkUrl) ?? {}
+  // With the keys it is what is marked, or else the page
+  const kind = info.menuItemId ?? (selection?.trim() ? 'selection' : 'page')
   const image = kind === 'image' ? await getImage(info, tab).catch(() => null) : null
   const clip = clipToNote({
     // An image that can't be had is at least kept as an address
@@ -206,12 +208,21 @@ async function saveFrom(info, tab) {
   }
 }
 
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+async function saveAndShow(info, tab) {
   const saved = await saveFrom(info, tab).then(() => true, () => false)
   await chrome.action.setBadgeBackgroundColor({ color: saved ? '#444444' : '#a03030' })
   await chrome.action.setBadgeText({ text: saved ? '+1' : '!' })
   setTimeout(() => chrome.action.setBadgeText({ text: '' }), 3000)
   sync()
+}
+
+chrome.contextMenus.onClicked.addListener(saveAndShow)
+
+chrome.commands.onCommand.addListener((command, tab) => {
+  // Not the pages of the browser itself, such as its settings or a new tab
+  if (command === 'save' && /^https?:/.test(tab?.url)) {
+    saveAndShow({ pageUrl: tab.url }, tab)
+  }
 })
 
 // What was still waiting when the browser was closed

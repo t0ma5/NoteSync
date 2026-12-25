@@ -169,7 +169,9 @@ class ScreensTest {
         rule.onNodeWithText("Shopping").assertDoesNotExist()
         rule.onNodeWithText("ALL").performClick()
         rule.onNodeWithContentDescription("Search").performClick()
-        rule.onNode(hasSetTextAction() and hasContentDescription("Search")).performTextInput("umbrella")
+        rule.onNode(hasSetTextAction() and hasContentDescription("Search")).performTextInput("umbrella PLAN")
+        rule.onNodeWithText("Bring an umbrella").assertIsDisplayed()
+        picture("search")
         rule.onNodeWithText("Trip to Tampere").assertIsDisplayed()
         rule.onNodeWithText("Work").assertDoesNotExist()
         rule.onNodeWithContentDescription("Close search").performClick()
@@ -353,6 +355,8 @@ class ScreensTest {
         rule.onNodeWithText("VIEW").performClick()
         rule.onNode(hasText("Work") and !hasSetTextAction()).performTouchInput { click(Offset(10f, centerY)) }
         rule.onNodeWithText("Call Mika").assertIsDisplayed()
+        rule.onNodeWithText("LINKED FROM").assertIsDisplayed()
+        picture("linked-from")
         rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("Trip to Tampere").assertIsDisplayed()
         rule.onNodeWithText("EDIT").assertIsDisplayed()
@@ -448,6 +452,30 @@ class ScreensTest {
         rule.onNodeWithText("Party #Fun").assertIsDisplayed()
         rule.onNodeWithText("Trip to Tampere").assertDoesNotExist()
         assertEquals(1, notes.tags().count { it.equals("fun", ignoreCase = true) })
+    }
+
+    @Test
+    fun `a list becomes a note and back`() {
+        fill()
+        rule.onNodeWithText("Work").performClick()
+        rule.onNodeWithContentDescription("Add a row").performTextInput("Half typed")
+        rule.onNodeWithContentDescription("Menu").performClick()
+        picture("menu-note")
+        rule.onNodeWithText("Make it a note").performClick()
+        rule.onNodeWithText("EDIT").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Half typed").assertIsDisplayed()
+        picture("now-a-note")
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitForIdle()
+        assertEquals(CHECKLIST, notes.findByTitle("Work")!!.text("type"))
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Make it a note").performClick()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Make it a checklist").performClick()
+        rule.waitForIdle()
+        val work = notes.findByTitle("Work")!!
+        assertEquals("Half typed" to 5, notes.rows(work.id).last().text("text") to notes.rows(work.id).size)
+        rule.onNodeWithContentDescription("Add a row").assertIsDisplayed()
     }
 
     @Test

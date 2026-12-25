@@ -8,10 +8,14 @@ import java.util.zip.ZipOutputStream
 private val NOT_IN_NAMES = Regex("""[\\/:*?"<>|\p{Cc}]+""")
 private val SPACES = Regex("""\s+""")
 private val RESERVED = Regex("""(con|prn|aux|nul|com\d|lpt\d)""", RegexOption.IGNORE_CASE)
-private val LINE_START = Regex("""^[#>\-*\s]+""")
+internal val NAME_START = Regex("""^[#>\-*\s]+""")
+private val TITLE_LIKE = Regex("""^\s*#\s""")
+
+// A line that is only a task
+internal val TASK_LINE = Regex("""[-*+]\s+\[([ xX])\](?:\s+(.*))?""")
 
 // A name that every system accepts
-private fun fileNameOf(text: String): String {
+internal fun fileNameOf(text: String): String {
     val name = text.replace(NOT_IN_NAMES, " ").replace(SPACES, " ").trimStart('.', ' ').take(80).dropLastWhile { it.isHighSurrogate() }.trimEnd('.', ' ')
     return if (RESERVED.matches(name)) "${name}_" else name.ifEmpty { "Untitled" }
 }
@@ -32,9 +36,19 @@ class MarkdownExport(notes: Notes) {
             COUNTER -> rows.joinToString("\n") { "- ${it.text("text")}: ${it.number("count")}" }
             else -> rows.joinToString("\n") { "- [${if (it.flag("done")) "x" else " "}] ${it.text("text")}" }
         }
-        val before = listOf(if (tags.isEmpty()) "" else "---\ntags: ${json(tags)}\n---", if (title.isEmpty()) "" else "# $title")
+        // What the import could not tell from the rest of the file
+        val type = note.text("type")
+        val lines = body.lines().filter { it.isNotBlank() }
+        val fields = listOfNotNull(
+            "tags: ${json(tags)}".takeIf { tags.isNotEmpty() },
+            "type: counter".takeIf { type == COUNTER },
+            "type: checklist".takeIf { type == CHECKLIST && rows.isEmpty() },
+            "type: text".takeIf { type == TEXT && (lines.isNotEmpty() && lines.all(TASK_LINE::matches) || body.trimStart().startsWith("---")) },
+            "title: \"\"".takeIf { title.isEmpty() && type == TEXT && TITLE_LIKE.containsMatchIn(body) },
+        )
+        val before = listOf(if (fields.isEmpty()) "" else "---\n${fields.joinToString("\n")}\n---", if (title.isEmpty()) "" else "# $title")
         val images = notes.imagesOf(note.id).map { it.id to "images/${it.id}.${imageEnding(it.text("type"))}" }
-        val first = title.ifEmpty { body.trim().lineSequence().first().replace(LINE_START, "") }.ifEmpty { rows.firstOrNull()?.text("text").orEmpty() }
+        val first = title.ifEmpty { body.trim().lineSequence().first().replace(NAME_START, "") }.ifEmpty { rows.firstOrNull()?.text("text").orEmpty() }
         Page(free(fileNameOf(first)), before, images, content)
     }
 

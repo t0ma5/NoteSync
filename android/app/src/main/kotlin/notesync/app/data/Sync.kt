@@ -269,6 +269,7 @@ class Sync(private val notes: Notes, private val store: LinkStore, private val s
                 store.joined = null
             }
             notes.emptyOldBin()
+            notes.showHiddenRows()
             when {
                 result.unreadable > 0 -> Problem.UNREADABLE
                 result.tooLong.isNotEmpty() -> Problem.TOO_LONG

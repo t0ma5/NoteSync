@@ -92,6 +92,8 @@ that has seen it. A clock that is wrong by days or years is fine.
 - `body` is special, so no text gets lost. When two devices changed it since they last agreed, the device that finds out
   merges line by line. If both changed the same lines, the later version stays and the earlier one becomes a note
   of its own with `conflictOf`.
+- `type` can change: a text becomes a checklist, with `body` empty and new rows, or the other way around, with the rows
+  `gone`. When `body` was changed elsewhere meanwhile, the list stays empty of text and the note with `conflictOf` gets it.
 
 ## Encryption
 

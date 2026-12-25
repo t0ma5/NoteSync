@@ -2,12 +2,16 @@
   "manifest_version": 3,
   "name": "NoteSync",
   "description": "Your notes and checklists, one click away.",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "minimum_chrome_version": "125",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuqottl/+kL6IZseSjvzIbEoAG8NtO47SQYyHmB4cqBQzIvxjbV858jdKtljRSJEtoh0zMuX6rsT+LpgtSLrr5Hhgj6UYqoS4am9mZTIPoYxuDN7FGGNAtj1SzJ5v7XOq6OsBx6AbG1FHRV8El32M8q5DAEq0VCHbEVrui9xxtmPqwK8L44w5osU7t+sjplVsmG5LjMnQzcD0FoX8d2WK6excVuIDjSZIPkBnFV/333x/TsvGvCor/HoKO6zJP9aGAkCy7UZIPDNTxaFCuI6qVQ30ITxcXbewg4WJrb2M1V21ajoSkLD+6RG2TdZJKdNKWMhKbDpEanuwPxqJ1SzvpwIDAQAB",
   "permissions": ["unlimitedStorage", "contextMenus", "activeTab", "scripting", "downloads"],
   "optional_host_permissions": ["https://*/*", "http://localhost/*"],
   "background": { "service_worker": "src/background.js", "type": "module" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+N", "mac": "MacCtrl+Shift+N" } },
+    "save": { "suggested_key": { "default": "Alt+S", "mac": "MacCtrl+Shift+S" }, "description": "Save the marked text, or else the page" }
+  },
   "action": { "default_title": "NoteSync", "default_popup": "app.html?popup" },
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
 }

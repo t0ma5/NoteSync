@@ -17,10 +17,12 @@ import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -33,6 +35,7 @@ import notesync.app.data.Clock
 import notesync.app.data.Content
 import notesync.app.data.Entry
 import notesync.app.data.Field
+import notesync.app.data.FromFiles
 import notesync.app.data.ImageFiles
 import notesync.app.data.Imported
 import notesync.app.data.Inline
@@ -40,7 +43,9 @@ import notesync.app.data.Item
 import notesync.app.data.Keys
 import notesync.app.data.MarkdownExport
 import notesync.app.data.Notes
+import notesync.app.data.NotesFile
 import notesync.app.data.PAUSE
+import notesync.app.data.Page
 import notesync.app.data.Prepared
 import notesync.app.data.Record
 import notesync.app.data.Storage
@@ -49,6 +54,10 @@ import notesync.app.data.TEXT
 import notesync.app.data.Version
 import notesync.app.data.Versions
 import notesync.app.data.checkRecord
+import notesync.app.data.hasWords
+import notesync.app.data.importMarkdown
+import notesync.app.data.linesWith
+import notesync.app.data.marksIn
 import notesync.app.data.mergeRecords
 import notesync.app.data.needsPassword
 import notesync.app.data.newDeviceId
@@ -57,7 +66,10 @@ import notesync.app.data.nextTime
 import notesync.app.data.openTomatoBackup
 import notesync.app.data.orderBetween
 import notesync.app.data.parseMarkdown
+import notesync.app.data.pathFrom
+import notesync.app.data.readMarkdown
 import notesync.app.data.rowsIn
+import notesync.app.data.searchWords
 import notesync.app.data.setTask
 import notesync.app.data.tagsIn
 import notesync.app.data.with
@@ -126,6 +138,27 @@ class DataTest {
         }
         for ((text, rows) in vectors.getValue("rows").jsonArray.map { it.jsonArray }) {
             assertEquals(rows.jsonArray.map { it.jsonArray[0].jsonPrimitive.content to it.jsonArray[1].jsonPrimitive.boolean }, rowsIn(text.jsonPrimitive.content))
+        }
+        for ((text, rows) in vectors.getValue("noteRows").jsonArray.map { it.jsonArray }) {
+            assertEquals(rows.jsonArray.map { it.jsonArray[0].jsonPrimitive.content to it.jsonArray[1].jsonPrimitive.boolean }, rowsIn(text.jsonPrimitive.content, isNote = true))
+        }
+        fun strings(list: JsonElement) = list.jsonArray.map { it.jsonPrimitive.content }
+        for ((texts, typed, isFound, marks) in vectors.getValue("search").jsonArray.map { it.jsonArray }) {
+            val words = searchWords(typed.jsonPrimitive.content)
+            assertEquals(words.toString(), isFound.jsonPrimitive.boolean, hasWords(strings(texts), words))
+            assertEquals(marks.jsonArray.map { it.jsonArray[0].jsonPrimitive.int to it.jsonArray[1].jsonPrimitive.int }, marksIn(strings(texts).first(), words))
+        }
+        for ((lines, typed, shown) in vectors.getValue("lines").jsonArray.map { it.jsonArray }) {
+            assertEquals(strings(shown), linesWith(strings(lines), searchWords(typed.jsonPrimitive.content)))
+        }
+        for ((name, text, images, note) in vectors.getValue("files").jsonArray.map { it.jsonArray }) {
+            val page = readMarkdown(name.jsonPrimitive.content, text.jsonPrimitive.content) { it in strings(images) }
+            val expected = note.jsonObject
+            val rows = expected["rows"]?.jsonArray?.map { it.jsonArray[0].jsonPrimitive.content to it.jsonArray[1] }.orEmpty()
+            assertEquals(expected.getValue("title").jsonPrimitive.content to expected["body"]?.jsonPrimitive?.content, page.content.title to page.content.body)
+            assertEquals(rows, page.content.rows.map { it.text to it.state })
+            assertEquals(expected.getValue("type").jsonPrimitive.content, page.type)
+            assertEquals(strings(expected.getValue("tags")) to strings(expected.getValue("images")), page.tags to page.images)
         }
         val json = vectors.getValue("recordJson").jsonPrimitive.content
         assertEquals(json, Record.fromJson(Json.parseToJsonElement(json)).toJson().toString())
@@ -311,7 +344,7 @@ class DataTest {
         assertEquals("[{oops", list[3].text("body"))
         assertEquals(listOf("Milk" to true, "Bread" to false), notes.rows(list[0].id).map { it.text("text") to it.flag("done") })
         assertEquals(3L, notes.rows(list[2].id).single().number("count"))
-        assertTrue(notes.matches(list[0], "bREAD") && !notes.matches(list[1], "bread"))
+        assertTrue(notes.matches(list[0], searchWords("bREAD")) && !notes.matches(list[1], searchWords("bread")))
         assertEquals(0, importBackup(notes, TOMATO_BACKUP))
     }
 
@@ -507,13 +540,90 @@ class DataTest {
         assertEquals(
             listOf(
                 "trip.md" to "---\ntags: [\"a\",\"b\\\"c\"]\n---\n\n# trip\n\ntext\n",
-                "Trip 2.md" to "# Trip\nmore\n",
+                "Trip 2.md" to "---\ntitle: \"\"\n---\n\n# Trip\nmore\n",
                 "a b c.md" to "# a/b: \"c\"?\n\n- [x] Milk\n- [ ] Bread\n",
-                "CON_.md" to "# CON\n\n- Cups: 3\n",
+                "CON_.md" to "---\ntype: counter\n---\n\n# CON\n\n- Cups: 3\n",
                 "Untitled.md" to "\n",
             ),
             files,
         )
+    }
+
+    @Test
+    fun `the export comes back complete, once`() {
+        notes.update(notes.addNote(TEXT, null), "body" to "# Trip\nmore")
+        notes.update(notes.addNote(TEXT, null), "title" to "Tasks", "body" to "- [ ] a\n- [x] b")
+        val cups = notes.addNote(COUNTER, "x")
+        notes.update(cups, "title" to "Cups")
+        notes.addRows(cups, "Tea: green")
+        notes.update(notes.rows(cups).single().id, "count" to 3)
+        notes.addRows(notes.addNote(CHECKLIST, null), "[x] Milk\n[ ] Bread")
+        val out = ByteArrayOutputStream()
+        MarkdownExport(notes).write(out)
+        val file = NotesFile("notes.zip") { ByteArrayInputStream(out.toByteArray()) }
+        val other = Notes(emptyList(), Clock(newDeviceId()), Memory())
+        fun shown(notes: Notes) = notes.list().map { note ->
+            listOf(note.text("title"), note.text("type"), note.text("body"), note.list("tags")) to notes.rows(note.id).map { Triple(it.text("text"), it.flag("done"), it.number("count")) }
+        }
+        runBlocking {
+            assertEquals(FromFiles(4, 0), importMarkdown(other, listOf(file)))
+            assertEquals(shown(notes), shown(other))
+            assertEquals(FromFiles(0, 0), importMarkdown(other, listOf(file)))
+            assertEquals(FromFiles(0, 0), importMarkdown(notes, listOf(file)))
+            // Without a word only the images tell notes apart
+            val page = Page(Content("", ""), TEXT, emptyList(), listOf("images/1.png"))
+            assertEquals(2, other.addNotes(listOf(page, page)).filterNotNull().size)
+            val own = addImage(other, other.addNote(TEXT, null), 1)
+            assertEquals(listOf(null), other.addNotes(listOf(page.copy(images = listOf("images/$own.png")))))
+            val broken = NotesFile("x.zip") { ByteArrayInputStream(ByteArray(50)) }
+            val single = NotesFile("Hi.md") { ByteArrayInputStream("hello".toByteArray()) }
+            assertEquals(FromFiles(1, 2), importMarkdown(other, listOf(broken, single, NotesFile("gone.md") { null })))
+        }
+        assertEquals("hello", other.findByTitle("Hi")!!.text("body"))
+        assertEquals("img/my cat+.png", pathFrom("a/b.md", "../img/my%20cat+.png"))
+    }
+
+    @Test
+    fun `a text becomes a checklist and back`() {
+        val id = notes.addNote(TEXT, "home")
+        notes.update(id, "title" to "Shopping", "body" to "# Food\n- [x] Milk\nBread", "pinned" to true)
+        val before = notes.convert(id)
+        assertEquals(Content("Shopping", "# Food\n- [x] Milk\nBread"), before)
+        assertEquals(listOf("Food" to false, "Milk" to true, "Bread" to false), notes.rows(id).map { it.text("text") to it.flag("done") })
+        assertEquals(listOf(CHECKLIST, "", true, listOf("home")), notes.get(id)!!.run { listOf(text("type"), text("body"), flag("pinned"), list("tags")) })
+        assertEquals(before, notes.versions(id).first().content)
+        val list = notes.convert(id)
+        assertEquals("- [ ] Food\n- [x] Milk\n- [ ] Bread", notes.get(id)!!.text("body"))
+        assertTrue(notes.rows(id).isEmpty())
+        // Typed when it was still a list
+        notes.addRows(id, "Tea ")
+        assertEquals("- [ ] Food\n- [x] Milk\n- [ ] Bread\nTea", notes.get(id)!!.text("body"))
+        notes.showHiddenRows()
+        assertEquals("- [ ] Food\n- [x] Milk\n- [ ] Bread\nTea", notes.get(id)!!.text("body"))
+        // From a device that still had the list
+        notes.adopt(listOf("Eggs", "Milk").map { Record(newId(), "item").with(mapOf("note" to id, "text" to it, "done" to false, "order" to it), Clock(newDeviceId())) })
+        notes.showHiddenRows()
+        assertEquals("- [ ] Food\n- [x] Milk\n- [ ] Bread\nTea\n- [ ] Eggs", notes.get(id)!!.text("body"))
+        assertTrue(notes.rows(id).isEmpty())
+        notes.restore(id, list)
+        assertEquals(CHECKLIST to listOf("Food", "Milk", "Bread"), notes.get(id)!!.text("type") to texts(id))
+        notes.restore(id, before)
+        assertEquals(TEXT to before.body, notes.get(id)!!.let { it.text("type") to it.text("body") })
+        assertTrue(notes.rows(id).isEmpty())
+    }
+
+    @Test
+    fun `the notes that link to one`() {
+        fun add(title: String, body: String) = notes.addNote(TEXT, null).also { notes.update(it, "title" to title, "body" to body) }
+        val plan = add("The [plan]", "")
+        val from = add("A", "see [[the  plan]] and [[The plan]]")
+        add("B", "The plan")
+        notes.update(add("C", "[[The plan]]"), "trashed" to 1)
+        assertEquals(listOf(from), notes.linksTo(plan, "The [plan]").map { it.id })
+        assertTrue(notes.linksTo(from, "A").isEmpty() && notes.linksTo(from, "").isEmpty())
+        // Links open the first of two with the same title
+        val twin = add("The plan", "")
+        assertEquals(0 to 1, notes.linksTo(plan, "The [plan]").size to notes.linksTo(twin, "The plan").size)
     }
 
     @Test(timeout = 20_000)

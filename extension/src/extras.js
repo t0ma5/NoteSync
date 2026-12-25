@@ -1,6 +1,6 @@
 // Reminders, older versions of a note, and the weekly backup
 import { makeMarkdownFiles, makeZip } from './export.js'
-import { getField } from '../shared/records.js'
+import { getField, hasWords, searchWords } from '../shared/records.js'
 import { makeBackup } from './backup.js'
 import { h, showBox, showMessage } from './dom.js'
 import { getMeta, setMeta } from './storage.js'
@@ -72,7 +72,7 @@ export function askNote(names, onChoose) {
   }
   const list = h('ul', { className: 'versions' })
   const show = () => {
-    const found = names.filter(name => name.toLowerCase().includes(field.value.trim().toLowerCase()))
+    const found = names.filter(name => hasWords([name], searchWords(field.value)))
     list.replaceChildren(...found.map(name => h('li', {}, h('button', { type: 'button', onclick: () => choose(name) }, name))))
     return found
   }
@@ -92,6 +92,21 @@ export function askNote(names, onChoose) {
   h('div', { className: 'actions' }, button('Cancel', () => close()))))
   show()
   field.focus()
+}
+
+// A text becomes a checklist, or the other way around
+
+export async function convertNote(engine, id, onChanged) {
+  // Makes the storage keep what is there now as an older version
+  const keepThis = async () => setMeta(`versions-${id}`, { ...await getMeta(`versions-${id}`), edited: 0 })
+  await keepThis()
+  const before = await engine.convert(id)
+  onChanged()
+  showMessage(before.rows ? 'Now a note' : 'Now a checklist', async () => {
+    await keepThis()
+    await engine.restore(id, before)
+    onChanged()
+  })
 }
 
 // Older versions

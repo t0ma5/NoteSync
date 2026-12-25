@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import nodeCrypto from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import zlib from 'node:zlib'
 import { importBackup, LOCKED, makeBackup, needsPassword, openTomatoBackup } from '../extension/src/backup.js'
 import { makeMarkdownFiles, makeZip } from '../extension/src/export.js'
+import { importMarkdown, pathFrom, readMarkdown } from '../extension/src/import.js'
 import { parseMarkdown, setTask } from '../extension/src/markdown.js'
 import { clipToNote, saveClip } from '../extension/src/clip.js'
 import { mergeCopies } from '../extension/shared/engine.js'
@@ -343,9 +344,9 @@ test('all notes as Markdown files', async () => {
   const read = bytes => new TextDecoder().decode(bytes)
   assert.deepEqual(files.filter(([name]) => name.endsWith('.md')).map(([name, bytes]) => [name, read(bytes)]), [
     ['trip.md', `---\ntags: ["a","b\\"c"]\n---\n\n# trip\n\n![](images/${image.id}.png)\n\ntext\n`],
-    ['Trip 2.md', '# Trip\nmore\n'],
+    ['Trip 2.md', '---\ntitle: ""\n---\n\n# Trip\nmore\n'],
     ['a b c.md', '# a/b: "c"?\n\n- [x] Milk\n- [ ] Bread\n'],
-    ['CON_.md', '# CON\n\n- Cups: 3\n'],
+    ['CON_.md', '---\ntype: counter\n---\n\n# CON\n\n- Cups: 3\n'],
     ['Untitled.md', '\n']
   ])
   const zip = Buffer.from(await makeZip(files).arrayBuffer())
@@ -355,6 +356,149 @@ test('all notes as Markdown files', async () => {
   if (process.env.ZIP) {
     writeFileSync(process.env.ZIP, zip)
   }
+})
+
+test('a Markdown file becomes a note', () => {
+  const { files } = JSON.parse(readFileSync(new URL('./shared/vectors.json', import.meta.url), 'utf8'))
+  for (const [name, text, images, expected] of files) {
+    const { rows, ...note } = readMarkdown(name, text, path => images.includes(path))
+    assert.deepEqual({ ...note, ...(rows ? { rows: rows.map(({ text, done, count }) => [text, count ?? done]) } : {}) }, expected, name)
+  }
+  assert.equal(pathFrom('a/b.md', '../img/my%20cat.png'), 'img/my cat.png')
+})
+
+test('the export comes back complete, once', async () => {
+  const pc = makeDevice(await makeServer())
+  const rowsOf = (device, id) => device.records('item').filter(item => getField(item, 'note') === id)
+  const add = async (type, values, rows = []) => {
+    const { id } = await pc.addNote(type, values)
+    await pc.createAll('item', rows.map((row, i) => ({ note: id, order: `V${i + 1}`, ...row })))
+    return id
+  }
+  await add('text', { body: '# Trip\nmore' })
+  await add('text', { title: 'Tasks', body: '- [ ] a\n- [x] b' })
+  await add('text', { body: '---\na: b\n---\nrest' })
+  await add('checklist', { title: 'Empty' })
+  for (const image of ['b', 'c']) {
+    // Nothing but an image
+    await pc.create('image', { note: await add('text', {}), type: 'image/png', order: 'V' }, image.repeat(20))
+    await pc.images.save(image.repeat(20), Uint8Array.of(1))
+  }
+  await add('counter', { title: 'Cups', tags: ['x'] }, [{ text: 'Tea: green', count: 3 }])
+  const list = await add('checklist', {}, [{ text: 'Milk', done: true }, { text: 'Bread', done: false }])
+  const trip = await add('text', { title: 'trip', body: 'text', tags: ['a', 'b"c'] })
+  await pc.create('image', { note: trip, type: 'image/png', order: 'V' }, 'a'.repeat(20))
+  await pc.images.save('a'.repeat(20), Uint8Array.of(1, 2, 3))
+  const zip = await makeZip(await makeMarkdownFiles(pc)).arrayBuffer()
+  const file = { name: 'notes.zip', arrayBuffer: async () => zip }
+
+  const other = makeDevice(await makeServer())
+  other.addImage = async (note, image) => { await other.create('image', { note, type: image.type, size: image.bytes.length, order: 'V' }) }
+  const prepare = async blob => ({ bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type })
+  assert.deepEqual(await importMarkdown(other, [file], prepare), { count: 9, failed: 0 })
+  const shown = device => {
+    const contents = readContents(device)
+    return device.records('note').sort(compareOrder).map(note => [contents.get(note.id), getField(note, 'type'), getField(note, 'tags'), device.imagesOf(note.id).length])
+  }
+  assert.deepEqual(shown(other), shown(pc))
+  assert.ok(other.records('image').some(image => getField(image, 'size') === 3))
+  // Without a word only the images tell notes apart, and here they have new ids: rather twice than not at all
+  assert.deepEqual(await importMarkdown(other, [file], prepare), { count: 2, failed: 0 })
+  assert.deepEqual(await importMarkdown(pc, [file], prepare), { count: 0, failed: 0 })
+  assert.equal(rowsOf(pc, list).length, 2)
+
+  // As another program packs it, and what is no zip at all
+  const packed = zlib.deflateRawSync(Buffer.from('hello'))
+  const name = Buffer.from('d/Hi.md')
+  const head = Buffer.alloc(30)
+  head.writeUInt32LE(0x04034b50, 0)
+  head.writeUInt16LE(name.length, 26)
+  const entry = Buffer.alloc(46)
+  entry.writeUInt32LE(0x02014b50, 0)
+  entry.writeUInt16LE(8, 10)
+  entry.writeUInt32LE(packed.length, 20)
+  entry.writeUInt32LE(5, 24)
+  entry.writeUInt16LE(name.length, 28)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(1, 10)
+  end.writeUInt32LE(30 + name.length + packed.length, 16)
+  const other7 = Buffer.concat([head, name, packed, entry, name, end])
+  const broken = { name: 'x.zip', arrayBuffer: async () => new ArrayBuffer(50) }
+  assert.deepEqual(await importMarkdown(other, [{ name: 'y.zip', arrayBuffer: async () => new Uint8Array(other7).buffer }, broken]), { count: 1, failed: 1 })
+  assert.equal(getField(other.findByTitle('Hi'), 'body'), 'hello')
+})
+
+test('a text becomes a checklist and back', async () => {
+  const server = await makeServer()
+  const [pc, phone] = [makeDevice(server), makeDevice(server)]
+  const { id } = await pc.addNote('text', { title: 'Shopping', body: '# Food\n- [x] Milk\nBread', pinned: true, tags: ['home'] })
+  await pc.sync()
+  await phone.sync()
+  const before = await pc.convert(id)
+  assert.deepEqual(before, { title: 'Shopping', body: '# Food\n- [x] Milk\nBread' })
+  // Written on the phone meanwhile: a list would hide it, so it becomes a note of its own
+  await phone.update(id, { body: '# Food\n- [x] Milk\nBread and eggs' })
+  await pc.sync()
+  await phone.sync()
+  await pc.sync()
+  assert.deepEqual(contents(pc), contents(phone))
+  const list = { title: 'Shopping', rows: [{ text: 'Food', done: false }, { text: 'Milk', done: true }, { text: 'Bread', done: false }] }
+  assert.deepEqual(readContents(phone).get(id), list)
+  assert.deepEqual([getField(pc.get(id), 'body'), getField(pc.get(id), 'pinned'), getField(pc.get(id), 'tags')], ['', true, ['home']])
+  const second = pc.records('note').find(note => note.id !== id)
+  assert.deepEqual([getField(second, 'type'), getField(second, 'body'), getField(second, 'conflictOf')], ['text', '# Food\n- [x] Milk\nBread and eggs', id])
+
+  // A row that another device adds to what is a text by now is there again in the list
+  assert.deepEqual(await pc.convert(id), list)
+  assert.equal(getField(pc.get(id), 'body'), '- [ ] Food\n- [x] Milk\n- [ ] Bread')
+  await phone.create('item', { note: id, text: 'Tea', done: false, order: 'z' })
+  await phone.sync()
+  await pc.sync()
+  await pc.convert(id)
+  assert.deepEqual(readContents(pc).get(id).rows.map(row => row.text).sort(), ['Bread', 'Food', 'Milk', 'Tea'])
+  await pc.restore(id, before)
+  assert.deepEqual([getField(pc.get(id), 'type'), readContents(pc).get(id), pc.records('item').length], ['text', before, 0])
+})
+
+test('rows added to a list that became a text are shown in it', async () => {
+  const server = await makeServer()
+  const [pc, phone] = [makeDevice(server), makeDevice(server)]
+  const { id } = await pc.addNote('checklist', { title: 'Shopping' })
+  await pc.createAll('item', [{ note: id, text: 'Milk', done: true, order: 'V' }])
+  await pc.sync()
+  await phone.sync()
+  await pc.convert(id)
+  await phone.create('item', { note: id, text: 'Tea', done: false, order: 'z' })
+  await pc.sync()
+  await phone.sync()
+  await pc.sync()
+  // Both find out at the same time
+  await pc.showHiddenRows()
+  await phone.showHiddenRows()
+  for (const device of [pc, phone, pc]) {
+    await device.sync()
+  }
+  assert.deepEqual(contents(pc), contents(phone))
+  assert.equal(getField(pc.get(id), 'body'), '- [x] Milk\n- [ ] Tea')
+  assert.deepEqual([pc.records('note').length, pc.records('item').length], [1, 0])
+  await pc.delete(id)
+  await pc.restore(id, { title: 'x', body: 'y' })
+  assert.equal(pc.records('note').length, 0)
+})
+
+test('the notes that link to one', async () => {
+  const pc = makeDevice(await makeServer())
+  const { id } = await pc.addNote('text', { title: 'The [plan]' })
+  const from = await pc.addNote('text', { title: 'A', body: 'see [[the  plan]] and [[The plan]]' })
+  await pc.addNote('text', { title: 'B', body: 'The plan' })
+  await pc.addNote('text', { title: 'C', body: '[[The plan]]', trashed: 1 })
+  assert.deepEqual(pc.linksTo(id, 'The [plan]').map(note => note.id), [from.id])
+  assert.deepEqual(pc.linksTo(from.id, 'A'), [])
+  assert.deepEqual(pc.linksTo(from.id, ''), [])
+  // Links open the first of two with the same title
+  const { id: twin } = await pc.addNote('text', { title: 'The plan' })
+  assert.deepEqual([pc.linksTo(id, 'The [plan]').length, pc.linksTo(twin, 'The plan').length], [0, 1])
 })
 
 test('Markdown reads odd and long texts quickly', () => {

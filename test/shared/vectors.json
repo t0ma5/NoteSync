@@ -67,5 +67,43 @@
       [{"title": ["x", "0MYWPIWW00000devicea1"]}, null],
       [{"title": ["x", "0mywpiww00000devicea"]}, null]
     ]
-  }
+  },
+  "noteRows": [
+    ["# Food\n\n- [x] Milk\n---\n* Bread\nplain #tag", [["Food", false], ["Milk", true], ["Bread", false], ["plain #tag", false]]],
+    ["- [x] one", [["one", true]]],
+    ["```js\ncode\n```\n- [ ]\n-", [["code", false]]],
+    [" \n ", []]
+  ],
+  "search": [
+    [["Ääkköset", "x"], "aakkoset", true, [[0, 8]]],
+    [["Milk and bread"], "bread milk", true, [[0, 4], [9, 14]]],
+    [["Milk", "Rye bread"], " BREAD  milk ", true, [[0, 4]]],
+    [["Milk"], "milk eggs", false, [[0, 4]]],
+    [["été İstanbul ışık"], "ete istanbul isik", true, [[0, 5], [6, 14], [15, 19]]],
+    [["Straße 😀 smørrebrød"], "strasse smorre", true, [[0, 6], [10, 16]]],
+    [["aaa"], "aa", true, [[0, 2]]],
+    [["ab"], "a b", true, [[0, 2]]],
+    [["b a"], "a　b", true, [[0, 1], [2, 3]]]
+  ],
+  "lines": [
+    [["# Plan", "> - [ ] Milk", "#work", "nothing"], "milk work", ["Milk", "#work"]],
+    [["a1", "a2", "a3", "a4"], "a", ["a1", "a2", "a3"]],
+    [["one two three four five six seven eight nine ten eleven twelve"], "twelve", ["…five six seven eight nine ten eleven twelve"]],
+    [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxword"], "word", ["…word"]]
+  ],
+  "files": [
+    ["trip.md", "---\ntags: [\"a\",\"b\\\"c\"]\n---\n\n# trip\n\n![](images/1.png)\n\ntext\n", ["images/1.png"], {"title": "trip", "type": "text", "body": "text", "tags": ["a", "b\"c"], "images": ["images/1.png"]}],
+    ["Trip 2.md", "---\ntitle: \"\"\n---\n\n# Trip\nmore\n", [], {"title": "", "type": "text", "body": "# Trip\nmore", "tags": [], "images": []}],
+    ["a b c.md", "# a/b: \"c\"?\n\n- [x] Milk\n- [ ] Bread\n- [ ]\n", [], {"title": "a/b: \"c\"?", "type": "checklist", "rows": [["Milk", true], ["Bread", false], ["", false]], "tags": [], "images": []}],
+    ["CON_.md", "---\ntype: counter\n---\n\n# CON\n\n- Cups: a: 3\n- : -2\n", [], {"title": "CON", "type": "counter", "rows": [["Cups: a", 3], ["", -2]], "tags": [], "images": []}],
+    ["Untitled 3.md", "\n", [], {"title": "", "type": "text", "body": "", "tags": [], "images": []}],
+    ["Buy milk.md", "Buy milk\nsoon", [], {"title": "", "type": "text", "body": "Buy milk\nsoon", "tags": [], "images": []}],
+    ["vault/Ideas.markdown", "﻿first\r\n\r\n  second\r\n", [], {"title": "Ideas", "type": "text", "body": "first\n\n  second", "tags": [], "images": []}],
+    ["o.md", "---\naliases:\n  - x\ntags:\n  - \"one\"\n  - '#two'\ncreated: 2026-01-02\n---\n![](https://a.fi/x.png)\nhi", [], {"title": "o", "type": "text", "body": "![](https://a.fi/x.png)\nhi", "tags": ["one", "two"], "images": []}],
+    ["p.md", "---\ntags: [red, #blue, red]\n---\n- [ ] a\n  - [ ] b", [], {"title": "p", "type": "text", "body": "- [ ] a\n  - [ ] b", "tags": ["red", "blue"], "images": []}],
+    ["q.md", "---\nnot a field\n---\nhi", [], {"title": "q", "type": "text", "body": "---\nnot a field\n---\nhi", "tags": [], "images": []}],
+    ["r.md", "---\ntype: text\n---\n\n- [ ] a\n", [], {"title": "r", "type": "text", "body": "- [ ] a", "tags": [], "images": []}],
+    ["t.md", "---\ntype: checklist\n---\n\n# Empty\n", [], {"title": "Empty", "type": "checklist", "rows": [], "tags": [], "images": []}],
+    ["s.md", "---\ntags: x\n", [], {"title": "s", "type": "text", "body": "---\ntags: x", "tags": [], "images": []}]
+  ]
 }

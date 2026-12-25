@@ -10,6 +10,7 @@ import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
@@ -101,6 +102,24 @@ fun decodeImage(bytes: ByteArray, side: Int): Bitmap? {
         options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
     }
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+}
+
+private const val LARGEST_FILE = 50_000_000
+
+// Null when it is so large that it may not fit into memory
+fun readLimited(input: InputStream): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val part = ByteArray(64 * 1024)
+    while (true) {
+        val count = input.read(part)
+        if (count < 0) {
+            return out.toByteArray()
+        }
+        out.write(part, 0, count)
+        if (out.size() > LARGEST_FILE) {
+            return null
+        }
+    }
 }
 
 // Makes an image small enough to be synced. Photos are always written anew, which also removes the place where they were

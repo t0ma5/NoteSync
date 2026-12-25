@@ -307,14 +307,18 @@ private val HASHTAG = Regex("""(?<![^\s(])#(\p{L}[\p{L}\p{N}_-]*)""")
 private val COLOR = Regex("""(?=.*\d)[0-9a-f]{6}|([a-f])\1{2}(?:\1{3})?""", RegexOption.IGNORE_CASE)
 
 // The rows in a text with one on each line, and whether each is done. Several lines are a list from somewhere else: its
-// marks are not part of the rows, and what is ticked there stays ticked.
-fun rowsIn(text: String): List<Pair<String, Boolean>> {
-    val lines = text.split(LINE_END).map { it.trim() }.filter { it.isNotEmpty() }
+// marks are not part of the rows, and what is ticked there stays ticked. isNote: a whole text note, also with a single
+// line; its headings become rows.
+fun rowsIn(text: String, isNote: Boolean = false): List<Pair<String, Boolean>> {
+    val lines = text.split(LINE_END).map { it.trim() }.filter { it.isNotEmpty() && !(isNote && ONLY_MARKS.matches(it)) }
     return lines.map { line ->
-        val match = if (lines.size > 1) ROW.find(line) else null
+        val match = if (isNote) ROW.find(line.replaceFirst(HEADING_MARK, "")) else if (lines.size > 1) ROW.find(line) else null
         if (match == null) line to false else match.groupValues[2] to (match.groupValues[1].isNotBlank())
     }
 }
 
+// A line across the page, the start or end of code, or an empty row
+private val ONLY_MARKS = Regex("""-{3,}|\*{3,}|_{3,}|```.*|[-*+](?:\s+\[[ xX]\])?""")
+private val HEADING_MARK = Regex("""^#{1,6}\s+""")
 private val LINE_END = Regex("""\r\n|[\r\n\u0085\u2028\u2029]""")
 private val ROW = Regex("""^(?:(?:[-*+•]|\d{1,3}[.)])\s+)?(?:\[([ xX])\]\s+)?(.*)$""")

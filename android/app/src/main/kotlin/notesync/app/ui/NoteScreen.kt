@@ -78,9 +78,10 @@ import notesync.app.data.COUNTER
 import notesync.app.data.Notes
 import notesync.app.data.Record
 import notesync.app.data.TEXT
+import notesync.app.data.rowsIn
 
 @Composable
-fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope, messages: Messages, finish: MutableState<() -> Unit>, onShare: () -> Unit, onClose: () -> Unit) {
+fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope, messages: Messages, finish: MutableState<() -> Unit>, onShare: () -> Unit, onOpen: (id: String) -> Unit, onClose: () -> Unit) {
     val id = note.id
     val type = note.text("type")
     val readOnly = note.flag("readOnly")
@@ -95,6 +96,8 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
     var askDeleteDone by remember { mutableStateOf(false) }
     var askLink by rememberSaveable { mutableStateOf(false) }
     val firstTitle = rememberSaveable(id) { note.text("title") }
+    // Links get a new title when the note is closed
+    val linked = notes.linksTo(id, firstTitle.ifEmpty { note.text("title") })
     // Only the place of the cursor is kept when the phone is rotated: a long text would be too much
     var cursor by rememberSaveable(id) { mutableIntStateOf(0) }
     var typed by remember(id) { mutableStateOf(note.text("body").let { TextFieldValue(it, TextRange(cursor.coerceAtMost(it.length))) }) }
@@ -137,6 +140,16 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
         onDispose { finish.value = {} }
     }
     SideEffect { finish.value = finishNow }
+    val resources = LocalResources.current
+    val convert = {
+        notes.addRows(id, newRow)
+        newRow = ""
+        val before = notes.convert(id)
+        // A list becomes tasks, and those are for ticking
+        formatted = before.body == null
+        messages.show(resources.getString(if (before.body == null) R.string.now_note else R.string.now_checklist)) { notes.restore(id, before) }
+    }
+    val canConvert = type != COUNTER && !readOnly && (rows.isNotEmpty() || newRow.isNotBlank() || rowsIn(note.text("body"), isNote = true).isNotEmpty())
     val nothingToShare = stringResource(R.string.nothing_to_share)
     val share = {
         saveTags()
@@ -174,7 +187,7 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
                 stringResource(if (pinned) R.string.unpin else R.string.pin),
                 { notes.update(id, "pinned" to !pinned) },
             )
-            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, share, { showRemind = true }, { showVersions = true }, { pickImages.launch(PickVisualMediaRequest(ImageOnly)) }, { addImages(context.copiedImages()) }, { askLink = true }.takeIf { type == TEXT && !formatted }, close)
+            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, share, { showRemind = true }, { showVersions = true }, { pickImages.launch(PickVisualMediaRequest(ImageOnly)) }, { addImages(context.copiedImages()) }, { askLink = true }.takeIf { type == TEXT && !formatted }, convert.takeIf { canConvert }, close)
         }
         LazyColumn(
             Modifier.page().weight(1f),
@@ -252,6 +265,19 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
                 }
             }
             item("tags") { TagsField(newTags ?: note.list("tags").joinToString(", "), readOnly, { newTags = it }, { saveTags() }) }
+            if (linked.isNotEmpty()) {
+                item("linked") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = SidePadding)) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Caps(stringResource(R.string.linked_from), Modifier.padding(top = 16.dp, bottom = 4.dp), MaterialTheme.typography.labelSmall, MaterialTheme.colorScheme.onSurfaceVariant)
+                        for (from in linked) {
+                            Box(Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(from.id) }.heightIn(min = 48.dp), Alignment.CenterStart) {
+                                Text(nameOf(notes, from).ifEmpty { stringResource(R.string.untitled) }, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -290,6 +316,8 @@ private fun NoteMenu(
     onPasteImage: () -> Unit,
     // Null where there is no text to put it into
     onLink: (() -> Unit)?,
+    // Null for what can't become a list or a text
+    onConvert: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
     val resources = LocalResources.current
@@ -309,6 +337,7 @@ private fun NoteMenu(
             Choice(R.string.paste_image, action = onPasteImage).takeIf { !readOnly && context.hasCopiedImage() },
             onLink?.let { Choice(R.string.link_note, action = it) }.takeIf { !readOnly },
             Choice(R.string.remind_me, true.takeIf { (notes.get(id)?.number("remind") ?: 0) > 0 }, action = onRemind),
+            onConvert?.let { Choice(if (notes.get(id)?.text("type") == TEXT) R.string.make_checklist else R.string.make_note, action = it) },
             Choice(R.string.older_versions, action = onVersions).takeIf { !readOnly },
             Choice(R.string.read_only, readOnly) { notes.update(id, "readOnly" to !readOnly) },
             Choice(R.string.uncheck_all, divider = true) { notes.update(done.map { it.id }, "done" to false) }.takeIf { done.isNotEmpty() && !readOnly },

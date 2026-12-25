@@ -54,6 +54,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +68,9 @@ import notesync.app.data.COUNTER
 import notesync.app.data.Notes
 import notesync.app.data.Record
 import notesync.app.data.TEXT
+import notesync.app.data.linesWith
+import notesync.app.data.marksIn
+import notesync.app.data.searchWords
 
 private const val PINNED_ROWS = 12
 private const val MAX_REMINDERS = 3
@@ -107,8 +113,9 @@ fun ListScreen(
             onSearching()
         }
     }
+    val searched = remember(words) { searchWords(words.orEmpty()) }
     val shown = (if (inBin) notes.bin() else notes.list())
-        .filter { (tag == null || notes.hasTag(it, tag)) && notes.matches(it, words.orEmpty()) }
+        .filter { (tag == null || notes.hasTag(it, tag)) && notes.matches(it, searched) }
         .associateBy { it.id }
     val reorder = rememberReorder(listState)
     val order = reorder.order?.filter { it in shown }.orEmpty()
@@ -159,7 +166,7 @@ fun ListScreen(
                             Choice(R.string.sync, action = onSync),
                             Choice(R.string.add_shared, action = onAddShared),
                             onPeople?.let { Choice(R.string.people, action = it) },
-                            Choice(R.string.import_backup, divider = true, action = files.open),
+                            Choice(R.string.import_short, divider = true, action = files.open),
                             Choice(R.string.save_backup, action = files.save),
                             Choice(R.string.export_markdown, action = files.export),
                             files.weekly?.let { Choice(R.string.weekly_backup, it, action = files.onWeekly) },
@@ -207,11 +214,11 @@ fun ListScreen(
                 Column((if (reorder.dragged == id) moved else moved.animateItem()).fillMaxWidth()) {
                     HorizontalDivider(Modifier.padding(horizontal = SidePadding), color = MaterialTheme.colorScheme.outlineVariant)
                     if (inBin) {
-                        BinEntry(notes, note, { notes.update(id, "trashed" to 0) }, { toDelete = listOf(id) })
+                        BinEntry(notes, note, searched, { notes.update(id, "trashed" to 0) }, { toDelete = listOf(id) })
                     } else {
                         // Moving among notes that a search or a tag hides would put it in unexpected places
                         val canMove = tag == null && words.isNullOrBlank()
-                        Entry(notes, note, reorder, group, canMove, messages) { onOpen(id, false) }
+                        Entry(notes, note, searched, reorder, group, canMove, messages) { onOpen(id, false) }
                     }
                 }
             }
@@ -267,7 +274,7 @@ fun nameOf(notes: Notes, note: Record): String = note.text("title")
     .ifEmpty { notes.rows(note.id).firstOrNull()?.text("text").orEmpty() }
 
 @Composable
-private fun NameLine(notes: Notes, note: Record) {
+private fun NameLine(notes: Notes, note: Record, searched: List<String>) {
     val name = nameOf(notes, note)
     val rows = notes.rows(note.id)
     val open = rows.count { !it.flag("done") }
@@ -275,7 +282,7 @@ private fun NameLine(notes: Notes, note: Record) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         Text(
-            name.ifEmpty { stringResource(if (images > 0) R.string.image else R.string.untitled) },
+            if (name.isEmpty()) AnnotatedString(stringResource(if (images > 0) R.string.image else R.string.untitled)) else marked(name, searched),
             Modifier.weight(1f),
             if (name.isEmpty() && images == 0) muted else Color.Unspecified,
             maxLines = 2,
@@ -295,8 +302,38 @@ private fun NameLine(notes: Notes, note: Record) {
     }
 }
 
+// The words of the search stand out
 @Composable
-private fun Entry(notes: Notes, note: Record, reorder: Reorder, group: List<String>, canMove: Boolean, messages: Messages, onOpen: () -> Unit) {
+private fun marked(text: String, searched: List<String>): AnnotatedString {
+    val color = MaterialTheme.colorScheme.onSurface
+    return remember(text, searched, color) {
+        buildAnnotatedString {
+            append(text)
+            for ((start, end) in marksIn(text, searched)) {
+                addStyle(SpanStyle(color = color, background = color.copy(alpha = 0.24f)), start, end)
+            }
+        }
+    }
+}
+
+// Where the words of the search are in a note, besides its name
+@Composable
+private fun Hits(notes: Notes, note: Record, searched: List<String>) {
+    val name = nameOf(notes, note)
+    val rows = notes.rows(note.id)
+    val found = remember(note, rows, searched) {
+        linesWith(note.text("body").split('\n') + rows.map { it.text("text") } + note.list("tags").map { "#$it" }, searched).filter { it != name }
+    }
+    for (line in found) {
+        Text(
+            marked(line, searched), Modifier.padding(top = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun Entry(notes: Notes, note: Record, searched: List<String>, reorder: Reorder, group: List<String>, canMove: Boolean, messages: Messages, onOpen: () -> Unit) {
     val resources = LocalResources.current
     val id = note.id
     val moveToBin = {
@@ -321,8 +358,10 @@ private fun Entry(notes: Notes, note: Record, reorder: Reorder, group: List<Stri
             .fillMaxWidth()
             .padding(horizontal = SidePadding, vertical = 14.dp),
     ) {
-        NameLine(notes, note)
-        if (note.flag("pinned")) {
+        NameLine(notes, note, searched)
+        if (searched.isNotEmpty()) {
+            Hits(notes, note, searched)
+        } else if (note.flag("pinned")) {
             PinnedContent(notes, note)
         }
     }
@@ -390,9 +429,12 @@ fun AddField(notes: Notes, noteId: String, modifier: Modifier = Modifier, text: 
 }
 
 @Composable
-private fun BinEntry(notes: Notes, note: Record, onRestore: () -> Unit, onDelete: () -> Unit) {
+private fun BinEntry(notes: Notes, note: Record, searched: List<String>, onRestore: () -> Unit, onDelete: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = SidePadding, vertical = 14.dp)) {
-        NameLine(notes, note)
+        NameLine(notes, note, searched)
+        if (searched.isNotEmpty()) {
+            Hits(notes, note, searched)
+        }
         Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
             LineButton(stringResource(R.string.restore), onRestore)
             LineButton(stringResource(R.string.delete), onDelete, danger = true)

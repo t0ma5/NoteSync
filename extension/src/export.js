@@ -2,10 +2,13 @@
 import { imageEnding } from '../shared/images.js'
 import { compareOrder, getField } from '../shared/records.js'
 
+// A line that is only a task
+export const TASK = /^[-*+]\s+\[([ xX])\](?:\s+(.*))?$/
+
 const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i
 
 // A name that every system accepts
-const fileNameOf = text => text.replace(/[\\/:*?"<>|\p{Cc}]+/gu, ' ').replace(/\s+/g, ' ').replace(/^[. ]+/, '').slice(0, 80).replace(/[\ud800-\udbff]$/, '').replace(/[. ]+$/, '')
+export const fileNameOf = text => text.replace(/[\\/:*?"<>|\p{Cc}]+/gu, ' ').replace(/\s+/g, ' ').replace(/^[. ]+/, '').slice(0, 80).replace(/[\ud800-\udbff]$/, '').replace(/[. ]+$/, '')
   .replace(RESERVED, '$&_') || 'Untitled'
 
 // Returns [name, bytes] of each file
@@ -33,7 +36,16 @@ export async function makeMarkdownFiles(engine) {
     }
     const content = type === 'text' ? body
       : rows.map(row => type === 'counter' ? `- ${textOf(row)}: ${getField(row, 'count') ?? 0}` : `- [${getField(row, 'done') ? 'x' : ' '}] ${textOf(row)}`).join('\n')
-    const parts = [tags.length > 0 && `---\ntags: ${JSON.stringify(tags)}\n---`, title && `# ${title}`, images.join('\n'), content]
+    // What the import could not tell from the rest of the file
+    const lines = body.split('\n').filter(line => line.trim())
+    const fields = [
+      tags.length > 0 && `tags: ${JSON.stringify(tags)}`,
+      type === 'counter' && 'type: counter',
+      type === 'checklist' && rows.length === 0 && 'type: checklist',
+      type === 'text' && ((lines.length > 0 && lines.every(line => TASK.test(line))) || /^\s*---/.test(body)) && 'type: text',
+      !title && type === 'text' && /^\s*#\s/.test(body) && 'title: ""'
+    ].filter(Boolean)
+    const parts = [fields.length > 0 && `---\n${fields.join('\n')}\n---`, title && `# ${title}`, images.join('\n'), content]
 
     const wanted = fileNameOf(title || body.trim().split('\n')[0].replace(/^[#>\-*\s]+/, '') || (rows[0] ? textOf(rows[0]) : ''))
     let name = wanted

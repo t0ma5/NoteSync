@@ -61,8 +61,9 @@ async function openBrowser(name) {
       const { targetInfos } = await send('Target.getTargets')
       const { targetId } = targetInfos.find(({ type, url }) => type === 'service_worker' && url.includes(id))
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
-      const { exceptionDetails } = await send('Runtime.evaluate', { expression }, sessionId)
+      const { exceptionDetails, result } = await send('Runtime.evaluate', { expression: `Promise.resolve(${expression}).then(list => Array.isArray(list) ? list.map(({ name, shortcut }) => [name, shortcut]) : null)`, awaitPromise: true, returnByValue: true }, sessionId)
       assert.equal(exceptionDetails, undefined)
+      return result.value
     },
     // Resolves to a function that runs code in that page
     async openPage(url) {
@@ -383,6 +384,27 @@ try {
   await pageB.run(connect)
   await pageB.run(sync + "button('Image').click(); await until(() => $('#editor .image img')?.naturalWidth); button('Back').click()")
   console.log('a pasted screenshot arrives on the other computer')
+
+  // Search, a list made into a note and back, the export imported on the other computer, and links seen from the other side
+  await pageA.run("if ($('#editor').open) button('Back').click(); await wait(100); type($('#search'), 'eggs MÍLK'); await wait(200)")
+  await pageA.picture('search')
+  assert.deepEqual(await pageA.run("return [titles(), [...document.querySelectorAll('mark')].map(mark => mark.textContent)]"), [['Shopping', 'Shopping'], ['Milk', 'Eggs', 'Milk', 'Eggs']])
+  await pageA.run("type($('#search'), ''); await wait(100); button('Shopping').click(); await wait(100)")
+  const rowsBefore = await pageA.run(`return ${shownRows}`)
+  await pageA.run("type($('#editor .add'), 'Typed'); button('More').click(); await wait(100); button('Make it a note').click(); await until(() => $('#editor .body'))")
+  await pageA.picture('now-a-note')
+  assert.deepEqual((await pageA.run("return $('#editor .body').value")).split('\n').map(line => line.slice(6)).sort(), [...rowsBefore, 'Typed'].sort())
+  await pageA.run("button('Undo').click(); await until(() => $('#editor .row'))")
+  assert.deepEqual((await pageA.run(`return ${shownRows}`)).sort(), [...rowsBefore, 'Typed'].sort())
+  await pageA.run("button('Back').click(); await wait(100)")
+  await pageA.run(`
+    const file = new File(['---\\ntags: [read]\\n---\\n# Reading\\n\\nsee [[Plan]]'], 'Reading.md'); const files = new DataTransfer(); files.items.add(file); files.items.add(new File(['- [ ] one\\n- [x] two'], 'Two.md'))
+    $('#file').files = files.files; $('#file').dispatchEvent(new Event('change')); await until(() => $('#snackbar')?.textContent === '2 notes imported')
+    button('Plan').click(); await wait(100)`)
+  await pageA.picture('linked-from')
+  await pageA.run("button('Reading', $('#editor .linked')).click(); await until(() => $('#editor .title').value === 'Reading'); button('Back').click(); await until(() => $('#editor .title').value === 'Plan'); button('Back').click(); await wait(100)")
+  assert.deepEqual(await a.runInBackground("chrome.commands.getAll()"), [['_execute_action', 'Alt+N'], ['save', 'Alt+S']])
+  console.log('search, a list as a note, Markdown files, links from the other side, and the keys')
 
   // The weekly backup ran when the window was opened with notes in it, not again after that
   const again = await a.open()

@@ -2,9 +2,10 @@ package notesync.app.ui
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
-import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.annotation.PluralsRes
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -69,10 +70,13 @@ import notesync.app.data.Imported
 import notesync.app.data.Keys
 import notesync.app.data.MarkdownExport
 import notesync.app.data.Notes
+import notesync.app.data.NotesFile
 import notesync.app.data.Sync
 import notesync.app.data.TEXT
 import notesync.app.data.importBackup
+import notesync.app.data.importMarkdown
 import notesync.app.data.importTomatoBackup
+import notesync.app.data.isMarkdown
 import notesync.app.data.openTomatoBackup
 
 // Rows that are typed in a list on the first screen and not added yet: id of the note -> text
@@ -183,18 +187,20 @@ fun NotesScreens(
                 Unit
             }
             val resources = LocalResources.current
+            // From one note to another, so Back leads to where it was
+            val goTo = { target: String ->
+                val from = openId
+                if (target != from) {
+                    finishNote.value()
+                    cameFrom = if (from == null) emptyList() else cameFrom + from
+                    isNew = false
+                    openId = target
+                }
+            }
             val follow = remember<(String) -> Unit>(notes, messages) {
                 { name: String ->
                     val target = notes.findByTitle(name)?.id
-                    val from = openId
-                    if (target == null) {
-                        messages.show(resources.getString(R.string.no_such_note, name))
-                    } else if (target != from) {
-                        finishNote.value()
-                        cameFrom = if (from == null) emptyList() else cameFrom + from
-                        isNew = false
-                        openId = target
-                    }
+                    if (target == null) messages.show(resources.getString(R.string.no_such_note, name)) else goTo(target)
                 }
             }
             val goBack = {
@@ -213,7 +219,7 @@ fun NotesScreens(
                     }
                 } else {
                     key(note.id) {
-                        NoteScreen(notes, note, isNew, scope, messages, finishNote, { shareId = note.id }, goBack)
+                        NoteScreen(notes, note, isNew, scope, messages, finishNote, { shareId = note.id }, goTo, goBack)
                     }
                 }
             }
@@ -277,6 +283,20 @@ private suspend fun Context.write(uri: Uri, write: (OutputStream) -> Unit): Bool
     }
 }
 
+// Null for anything but Markdown files and zips
+private fun Context.notesFile(uri: Uri): NotesFile? {
+    val (shown, type) = try {
+        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        name to contentResolver.getType(uri)
+    } catch (_: SecurityException) {
+        null to null
+    }
+    val plain = shown ?: uri.lastPathSegment.orEmpty()
+    // Some apps give no ending
+    val name = if (isMarkdown(plain)) plain else plain + when (type) { "text/markdown" -> ".md"; "application/zip" -> ".zip"; else -> "" }
+    return NotesFile(name) { contentResolver.openInputStream(uri) }.takeIf { isMarkdown(name) }
+}
+
 // Null when the file can't be read
 private suspend fun Context.import(uri: Uri, notes: Notes, keys: Keys?): Imported? = try {
     withContext(Dispatchers.IO) { contentResolver.openInputStream(uri)?.bufferedReader() }?.use { importBackup(notes, it, keys) }
@@ -315,11 +335,20 @@ private fun rememberBackupFiles(notes: Notes, sync: Sync, messages: Messages): B
         return true
     }
 
-    val open = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) {
+    suspend fun importNotes(files: List<NotesFile>) {
+        val (count, failed) = importMarkdown(notes, files)
+        val imported = resources.getQuantityString(R.plurals.imported, count, count)
+        messages.show(if (failed > 0) resources.getString(R.string.imported_partly, imported) else if (count > 0) imported else resources.getString(R.string.nothing_new))
+    }
+
+    val open = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
-                if (!import(uri, sync.backupKeys())) {
-                    otherCode = uri
+                val files = withContext(Dispatchers.IO) { uris.mapNotNull(context::notesFile) }
+                if (files.isNotEmpty()) {
+                    importNotes(files)
+                } else if (!import(uris.first(), sync.backupKeys())) {
+                    otherCode = uris.first()
                 }
             }
         }

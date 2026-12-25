@@ -112,6 +112,8 @@ header {
 .note > .markdown.cut { mask-image: linear-gradient(#000 70%, transparent); }
 .note .actions { margin-top: 10px; justify-content: flex-start; }
 .untitled { color: var(--muted); }
+mark { background: color-mix(in srgb, var(--text) 24%, transparent); color: var(--text); }
+.hits { margin: 4px 0 0; padding: 0; color: var(--muted); font-size: 12px; list-style: none; }
 
 .empty { padding: 18vh 0; text-align: center; color: var(--muted); }
 .empty .actions { justify-content: center; margin-top: 24px; color: var(--text); }
@@ -194,6 +196,11 @@ header {
 .content > .markdown { font-size: 15px; overflow-wrap: anywhere; }
 .notice { margin-block: 0 12px; color: var(--muted); font-size: 12px; }
 .tags { display: block; margin-top: 24px; padding-block: 12px 24px; border: 0; background: none; color: var(--muted); font-size: 12px; }
+
+.linked { padding-bottom: 24px; }
+.linked .caps { padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 10px; }
+.linked button { display: block; width: 100%; padding: 8px 0 0; text-align: start; font-size: 13px; }
+.linked button:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
