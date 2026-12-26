@@ -5,6 +5,7 @@ import { makeBackup } from './backup.js'
 import { h, showBox, showMessage } from './dom.js'
 import { getMeta, setMeta } from './storage.js'
 import { backupKey } from './sync.js'
+import { isNewer, versionIn } from './version.js'
 
 const DAY = 86400_000
 const BACKUP_EVERY = 7 * DAY
@@ -107,6 +108,57 @@ export async function convertNote(engine, id, onChanged) {
     await engine.restore(id, before)
     onChanged()
   })
+}
+
+// Rows that go to another list
+
+// names: [id, name] of the lists they can go to
+export function askMove(rows, names, onMove) {
+  const boxes = rows.map(row => h('input', { type: 'checkbox', value: row.id }))
+  const target = h('select', { 'aria-label': 'Move to' }, h('option', { value: '' }, 'New list'), ...names.map(([id, name]) => h('option', { value: id }, name)))
+  // The first list there is, not a new one
+  target.selectedIndex = Math.min(1, names.length)
+  const move = h('button', { className: 'text-button primary', disabled: true }, 'Move')
+  const close = showBox(h('form', {
+    onchange: () => { move.disabled = !boxes.some(box => box.checked) },
+    onsubmit: event => {
+      event.preventDefault()
+      close()
+      onMove(boxes.filter(box => box.checked).map(box => box.value), target.value || null)
+    }
+  },
+  h('h2', {}, 'Move rows'),
+  h('ul', { className: 'versions picks' }, ...rows.map((row, i) => h('li', {}, h('label', {}, boxes[i], h('span', {}, getField(row, 'text')))))),
+  target,
+  h('div', { className: 'actions' }, button('Cancel', () => close()), move)))
+}
+
+// About, and whether there is a newer version. Nothing is asked before the button is pressed.
+
+const PROJECT = 'https://github.com/t0ma5/NoteSync'
+const NEWEST = 'https://api.github.com/repos/t0ma5/NoteSync/releases/latest'
+
+export function showAbout(version) {
+  const state = h('p', { role: 'status' })
+  const open = address => window.open(address, '_blank', 'noreferrer')
+  const check = button('Check for updates', async () => {
+    check.disabled = true
+    state.textContent = 'Asking GitHub'
+    const newest = await fetch(NEWEST, { credentials: 'omit', signal: AbortSignal.timeout(15_000) })
+      .then(response => response.ok ? response.json() : null).then(versionIn, () => null)
+    check.disabled = false
+    if (newest && isNewer(newest, version)) {
+      state.textContent = `Version ${newest} is out. Put its files into the same folder, then press reload on the page of the extensions.`
+      check.replaceWith(button('Download', () => open(`${PROJECT}/releases/latest`), 'primary'))
+    } else {
+      state.textContent = newest ? 'This is the newest version.' : 'GitHub can’t be reached, or has no answer now.'
+    }
+  })
+  const close = showBox(
+    h('h2', {}, `NoteSync ${version}`),
+    h('p', {}, 'Free software under the AGPL-3.0, without any warranty.'),
+    state,
+    h('div', { className: 'actions' }, button('Source code', () => open(PROJECT)), check, button('Close', () => close())))
 }
 
 // Older versions

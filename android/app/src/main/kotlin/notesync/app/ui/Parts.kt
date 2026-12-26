@@ -102,7 +102,6 @@ fun LineButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 fun CheckSquare(row: Record, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
     val label = row.text("text")
     val checked = row.flag("done")
-    val colors = MaterialTheme.colorScheme
     Box(
         Modifier
             .toggleable(checked, enabled, Role.Checkbox, onValueChange = onChange)
@@ -110,10 +109,17 @@ fun CheckSquare(row: Record, onChange: (Boolean) -> Unit, enabled: Boolean = tru
             .size(width = 34.dp, height = 48.dp),
         Alignment.CenterStart,
     ) {
-        Box(Modifier.size(18.dp).border(1.dp, if (checked) colors.outlineVariant else colors.outline), Alignment.Center) {
-            if (checked) {
-                Box(Modifier.size(8.dp).background(colors.outline))
-            }
+        Square(checked)
+    }
+}
+
+// Only what it looks like. What is around it reacts.
+@Composable
+fun Square(checked: Boolean, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(modifier.size(18.dp).border(1.dp, if (checked) colors.outlineVariant else colors.outline), Alignment.Center) {
+        if (checked) {
+            Box(Modifier.size(8.dp).background(colors.outline))
         }
     }
 }

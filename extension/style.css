@@ -112,6 +112,9 @@ header {
 .note > .markdown.cut { mask-image: linear-gradient(#000 70%, transparent); }
 .note .actions { margin-top: 10px; justify-content: flex-start; }
 .untitled { color: var(--muted); }
+#selection { gap: 8px; padding-inline: 8px 20px; }
+#selection .caps { flex: 1; min-width: 0; }
+.note input.pick { flex: none; align-self: center; margin: 0; }
 mark { background: color-mix(in srgb, var(--text) 24%, transparent); color: var(--text); }
 .hits { margin: 4px 0 0; padding: 0; color: var(--muted); font-size: 12px; list-style: none; }
 
@@ -127,7 +130,7 @@ mark { background: color-mix(in srgb, var(--text) 24%, transparent); color: var(
 .row .count { min-width: 2.5ch; padding-top: 3px; text-align: center; font-variant-numeric: tabular-nums; }
 .row.done textarea { color: var(--muted); text-decoration: line-through; }
 
-:is(.row, .task) input[type="checkbox"] {
+:is(.row, .task, .picks, h2) input[type="checkbox"] {
   appearance: none;
   display: grid;
   place-items: center;
@@ -139,9 +142,9 @@ mark { background: color-mix(in srgb, var(--text) 24%, transparent); color: var(
   cursor: pointer;
 }
 
-:is(.row, .task) input[type="checkbox"]:hover { border-color: var(--text); }
-:is(.row, .task) input[type="checkbox"]:checked { border-color: var(--line); }
-:is(.row, .task) input[type="checkbox"]:checked::before { content: ""; width: 8px; height: 8px; background: var(--muted); }
+:is(.row, .task, .picks, h2) input[type="checkbox"]:hover { border-color: var(--text); }
+:is(.row, .task, .picks, h2) input[type="checkbox"]:checked { border-color: var(--line); }
+:is(.row, .task, .picks, h2) input[type="checkbox"]:checked::before { content: ""; width: 8px; height: 8px; background: var(--muted); }
 
 .add { display: block; width: 100%; padding: 4px 0; border: 0; background: none; resize: none; field-sizing: content; }
 .add::placeholder { color: var(--muted); }
@@ -257,6 +260,8 @@ mark { background: color-mix(in srgb, var(--text) 24%, transparent); color: var(
 .versions li { border-top: 1px solid var(--line); }
 .versions button { display: grid; gap: 2px; width: 100%; padding: 10px 0; text-align: left; font-size: 13px; }
 .versions .first { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.picks label { display: flex; align-items: center; gap: 10px; padding: 9px 0; font-size: 13px; overflow-wrap: anywhere; cursor: pointer; }
+#question .picks input { width: 18px; flex: none; margin: 0; padding: 0; border-color: var(--muted); }
 .version { max-height: 50vh; margin: 0 0 20px; padding: 12px; overflow: auto; border: 1px solid var(--line); font: inherit; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reminder { display: flex; align-items: center; gap: 12px; margin: 0 20px 12px; padding: 10px 12px; border: 1px solid var(--muted); }
 .reminder button:first-child { display: grid; flex: 1; gap: 2px; min-width: 0; text-align: left; }

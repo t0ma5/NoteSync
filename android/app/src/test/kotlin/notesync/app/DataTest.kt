@@ -56,6 +56,7 @@ import notesync.app.data.Versions
 import notesync.app.data.checkRecord
 import notesync.app.data.hasWords
 import notesync.app.data.importMarkdown
+import notesync.app.data.isNewer
 import notesync.app.data.linesWith
 import notesync.app.data.marksIn
 import notesync.app.data.mergeRecords
@@ -72,6 +73,7 @@ import notesync.app.data.rowsIn
 import notesync.app.data.searchWords
 import notesync.app.data.setTask
 import notesync.app.data.tagsIn
+import notesync.app.data.versionIn
 import notesync.app.data.with
 import notesync.app.ui.readQrCode
 import notesync.app.ui.savedAs
@@ -159,6 +161,9 @@ class DataTest {
             assertEquals(rows, page.content.rows.map { it.text to it.state })
             assertEquals(expected.getValue("type").jsonPrimitive.content, page.type)
             assertEquals(strings(expected.getValue("tags")) to strings(expected.getValue("images")), page.tags to page.images)
+        }
+        for ((version, than, expected) in vectors.getValue("newer").jsonArray.map { it.jsonArray }) {
+            assertEquals("$version $than", expected.jsonPrimitive.boolean, isNewer(version.jsonPrimitive.content, than.jsonPrimitive.content))
         }
         val json = vectors.getValue("recordJson").jsonPrimitive.content
         assertEquals(json, Record.fromJson(Json.parseToJsonElement(json)).toJson().toString())
@@ -610,6 +615,32 @@ class DataTest {
         notes.restore(id, before)
         assertEquals(TEXT to before.body, notes.get(id)!!.let { it.text("type") to it.text("body") })
         assertTrue(notes.rows(id).isEmpty())
+    }
+
+    @Test
+    fun `rows move to another list and back, also to a shared one`() {
+        fun add(title: String, rows: String) = notes.addNote(CHECKLIST, null).also { notes.update(it, "title" to title); notes.addRows(it, rows) }
+        val week = add("Week", "[x] a\n[ ] b\n[ ] c")
+        val later = add("Later", "x")
+        val shared = notes.shareNote(add("Shared", "y"))
+        for (target in listOf(later, shared)) {
+            val before = texts(target)
+            val back = notes.moveRows(notes.rows(week).take(2).map { it.id to null } + ("gone" to null), target)
+            assertEquals(listOf("c") to before + listOf("a", "b"), texts(week) to texts(target))
+            assertTrue(notes.rows(target).single { it.text("text") == "a" }.flag("done"))
+            notes.moveRows(back, week)
+            assertEquals(listOf("a", "b", "c") to before, texts(week) to texts(target))
+        }
+    }
+
+    @Test
+    fun `tags for several notes, and the version in a release`() {
+        val (open, locked) = List(2) { notes.addNote(TEXT, "Home") }
+        notes.update(locked, "readOnly" to true)
+        notes.addTags(listOf(open, locked, "gone"), listOf("home", "new"))
+        assertEquals(listOf("Home", "new") to listOf("Home"), notes.get(open)!!.list("tags") to notes.get(locked)!!.list("tags"))
+        assertEquals("0.1.60", versionIn("""{"tag_name":"v0.1.60"}"""))
+        assertEquals(listOf(null, null, null), listOf("""{"message":"no"}""", "oops{", """{"tag_name":"x"}""").map(::versionIn))
     }
 
     @Test

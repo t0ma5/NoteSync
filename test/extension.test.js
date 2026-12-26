@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import zlib from 'node:zlib'
 import { importBackup, LOCKED, makeBackup, needsPassword, openTomatoBackup } from '../extension/src/backup.js'
 import { makeMarkdownFiles, makeZip } from '../extension/src/export.js'
+import { isNewer, versionIn } from '../extension/src/version.js'
 import { importMarkdown, pathFrom, readMarkdown } from '../extension/src/import.js'
 import { parseMarkdown, setTask } from '../extension/src/markdown.js'
 import { clipToNote, saveClip } from '../extension/src/clip.js'
@@ -485,6 +486,47 @@ test('rows added to a list that became a text are shown in it', async () => {
   await pc.delete(id)
   await pc.restore(id, { title: 'x', body: 'y' })
   assert.equal(pc.records('note').length, 0)
+})
+
+test('rows move to another list and back, also to a shared one', async () => {
+  const server = await makeServer()
+  const [pc, phone] = [makeDevice(server), makeDevice(server)]
+  const add = async (title, rows) => {
+    const { id } = await pc.addNote('checklist', { title })
+    await pc.createAll('item', rows.map((text, i) => ({ note: id, text, done: i === 0, order: `V${i + 1}` })))
+    return id
+  }
+  const [week, later] = [await add('Week', ['a', 'b', 'c']), await add('Later', ['x'])]
+  const shared = await pc.shareNote(await add('Shared', ['y']))
+  await pc.sync()
+  await phone.sync()
+  const rowsOf = (device, id) => readContents(device).get(id).rows.map(row => `${row.text}${row.done ? '!' : ''}`)
+  const idOf = (id, text) => ({ id: pc.records('item').find(item => getField(item, 'note') === id && getField(item, 'text') === text).id })
+  for (const target of [later, shared]) {
+    const before = rowsOf(pc, target)
+    const back = await pc.moveRows([idOf(week, 'a'), idOf(week, 'b'), { id: 'gone' }], target)
+    await pc.sync()
+    await phone.sync()
+    assert.deepEqual([rowsOf(phone, week), rowsOf(phone, target)], [['c'], [...before, 'a!', 'b']])
+    await pc.moveRows(back, week)
+    await pc.sync()
+    await phone.sync()
+    assert.deepEqual([rowsOf(phone, week), rowsOf(phone, target)], [['a!', 'b', 'c'], before])
+  }
+})
+
+test('tags for several notes, and whether a version is newer', async () => {
+  const pc = makeDevice(await makeServer())
+  const { id } = await pc.addNote('text', { title: 'a', tags: ['Home'] })
+  const { id: locked } = await pc.addNote('text', { title: 'b', readOnly: true })
+  await pc.addTags([id, locked, 'gone'], ['home', 'new'])
+  assert.deepEqual([getField(pc.get(id), 'tags'), getField(pc.get(locked), 'tags')], [['Home', 'new'], []])
+  const { newer } = JSON.parse(readFileSync(new URL('./shared/vectors.json', import.meta.url), 'utf8'))
+  for (const [version, than, expected] of newer) {
+    assert.equal(isNewer(version, than), expected, `${version} ${than}`)
+  }
+  assert.equal(versionIn({ assets: [{ name: 'NoteSync_0.1.60.apk' }, { name: 'NoteSync-extension_0.8.0.zip' }] }), '0.8.0')
+  assert.deepEqual([versionIn({}), versionIn(null)], [null, null])
 })
 
 test('the notes that link to one', async () => {

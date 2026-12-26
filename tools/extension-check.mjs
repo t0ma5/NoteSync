@@ -15,7 +15,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 setTimeout(() => {
   console.error('Took too long')
   process.exit(1)
-}, 100_000).unref()
+}, 110_000).unref()
 
 // The same extension, but allowed to reach this PC and to read pages without asking: nobody can click on the question or
 // on the right-click menu here
@@ -403,8 +403,36 @@ try {
     button('Plan').click(); await wait(100)`)
   await pageA.picture('linked-from')
   await pageA.run("button('Reading', $('#editor .linked')).click(); await until(() => $('#editor .title').value === 'Reading'); button('Back').click(); await until(() => $('#editor .title').value === 'Plan'); button('Back').click(); await wait(100)")
-  assert.deepEqual(await a.runInBackground("chrome.commands.getAll()"), [['_execute_action', 'Alt+N'], ['save', 'Alt+S']])
+  assert.deepEqual(await a.runInBackground("chrome.commands.getAll()"), [['_execute_action', 'Alt+N'], ['panel', 'Alt+B'], ['save', 'Alt+S']])
   console.log('search, a list as a note, Markdown files, links from the other side, and the keys')
+
+  // Several notes, rows to another list, a note moved with the keys, and About
+  const several = await a.open()
+  const names = "[...document.querySelectorAll('.note h2 button')].map(b => b.textContent)"
+  const chooseMenu = (menu, item) => `button('${menu}').click(); await wait(150); button('${item}', $('.menu')).click(); await wait(150);`
+  await several.run("await until(() => titles().includes('Two')); " + chooseMenu('Menu', 'Select notes') + "button('Two').click(); await wait(100); button('Reading').click(); await wait(100)")
+  await several.picture('select')
+  assert.equal(await several.run("return $('#selection .caps').textContent"), '2 selected')
+  await several.run("button('Tag').click(); await wait(100); type($('#question input'), 'both, #Read'); button('Add', $('#question')).click(); await until(() => $('#selection').hidden)")
+  assert.deepEqual(await several.run("return [...document.querySelectorAll('.chip')].map(chip => chip.textContent)"), ['All', 'both', 'read', 'saved'])
+  // With a filter only what is shown counts
+  await several.run("button('both').click(); await wait(100); " + chooseMenu('Menu', 'Select notes') + "button('All', $('#selection')).click(); await wait(100); button('Delete').click(); await until(() => $('#selection').hidden && !titles().includes('Two'))")
+  assert.equal(await several.run("return $('#snackbar span').textContent"), '2 notes moved to the bin')
+  await several.run("button('Undo').click(); await until(() => titles().includes('Two') && titles().includes('Reading'))")
+  await several.run("button('Two').click(); await wait(100); " + chooseMenu('More', 'Move rows') + "$('#question .picks input').click(); await wait(50)")
+  await several.picture('move-rows')
+  assert.deepEqual(await several.run("$('#question select').value = ''; button('Move').click(); await until(() => $('#snackbar')?.textContent.includes('Moved to a new list')); return " + shownRows), ['two'])
+  assert.deepEqual(await several.run("button('Undo').click(); await wait(300); return " + shownRows), ['one', 'two'])
+  assert.deepEqual(await several.run(`button('Back').click(); await wait(200); const before = ${names}; const last = [...document.querySelectorAll('.note h2 button')].at(-1); last.focus()
+    last.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })); await wait(300)
+    const after = ${names}; return [after.at(-2) === before.at(-1), after.at(-1) === before.at(-2), document.activeElement.textContent === before.at(-1)]`), [true, true, true])
+  await several.run(`window.fetch = async () => new Response(JSON.stringify({ assets: [{ name: 'NoteSync-extension_99.0.0.zip' }] })); ${chooseMenu('Menu', 'About')} button('Check for updates').click(); await until(() => button('Download'))`)
+  await several.picture('about')
+  await several.run("button('Close').click()")
+  await several.close()
+  // Beside the page: the panel shows the same page as a tab
+  assert.equal(await a.runInBackground("chrome.sidePanel.getOptions({}).then(({ path }) => [{ name: 'path', shortcut: path }])").then(([[, path]]) => path.endsWith('app.html')), true)
+  console.log('several notes at once, rows to another list, notes moved with the keys, About')
 
   // The weekly backup ran when the window was opened with notes in it, not again after that
   const again = await a.open()

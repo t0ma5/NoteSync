@@ -287,9 +287,14 @@ export class Engine {
   }
 
   // The same change to several records, saved in one go
-  async updateAll(ids, values) {
+  updateAll(ids, values) {
+    return this.updateEach(ids.map(id => [id, values]))
+  }
+
+  // [id, values] of several records, saved in one go
+  async updateEach(list) {
     const changed = []
-    for (const id of ids) {
+    for (const [id, values] of list) {
       const { space, record } = this.state.entries[id] ?? {}
       if (space && record.kind === 'note') {
         const [own, shared] = split(values)
@@ -301,6 +306,46 @@ export class Engine {
     if (changed.length > 0) {
       await this.save(changed)
     }
+  }
+
+  // Adds tags to several notes. Those that are read only stay as they are.
+  addTags(ids, tags) {
+    return this.updateEach(ids.map(id => this.get(id)).filter(note => note && !getField(note, 'readOnly')).map(note => {
+      const before = getField(note, 'tags') ?? []
+      const has = new Set(before.map(tag => tag.toLowerCase()))
+      return [note.id, { tags: [...before, ...tags.filter(tag => !has.has(tag.toLowerCase()))] }]
+    }))
+  }
+
+  // Moves rows to another note of the same type. rows: { id, order } each; without an order they go to the end. Resolves
+  // to the same for the way back.
+  async moveRows(rows, noteId) {
+    const { space } = this.state.entries[noteId]
+    let last = this.records('item').filter(item => getField(item, 'note') === noteId).map(item => getField(item, 'order') ?? '').sort().at(-1) ?? ''
+    const [changed, back] = [[], []]
+    for (const { id, order } of rows) {
+      const entry = this.state.entries[id]
+      if (!entry || isGone(entry.record)) {
+        continue
+      }
+      last = order === undefined ? orderBetween(last, null) : last
+      const place = { note: noteId, order: order ?? last }
+      const before = getField(entry.record, 'order') ?? ''
+      if (entry.space === space) {
+        changed.push(...this.#change(id, place))
+        back.push({ id, order: before })
+      } else {
+        // A shared note lies in another vault, so there it is a new row
+        const copy = withFields({ id: newId(), kind: 'item', f: {} }, { ...valuesOf(entry.record), ...place }, this.clock)
+        this.#add(copy, space)
+        changed.push(copy.id, ...this.#change(id, { gone: true }))
+        back.push({ id: copy.id, order: before })
+      }
+    }
+    if (changed.length > 0) {
+      await this.save(changed)
+    }
+    return back
   }
 
   // Returns the ids that need saving

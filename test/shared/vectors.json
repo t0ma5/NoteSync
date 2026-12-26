@@ -105,5 +105,9 @@
     ["r.md", "---\ntype: text\n---\n\n- [ ] a\n", [], {"title": "r", "type": "text", "body": "- [ ] a", "tags": [], "images": []}],
     ["t.md", "---\ntype: checklist\n---\n\n# Empty\n", [], {"title": "Empty", "type": "checklist", "rows": [], "tags": [], "images": []}],
     ["s.md", "---\ntags: x\n", [], {"title": "s", "type": "text", "body": "---\ntags: x", "tags": [], "images": []}]
+  ],
+  "newer": [
+    ["0.1.54", "0.1.53", true], ["0.1.100", "0.1.99", true], ["0.1.53", "0.1.53", false], ["0.1.9", "0.1.53", false],
+    ["0.8.0", "0.7.9", true], ["1.0", "0.9.9", true], ["0.8", "0.8.0", false], ["0.8.1", "0.8", true]
   ]
 }

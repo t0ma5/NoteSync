@@ -2,7 +2,7 @@ import { cleanImages } from '../shared/images.js'
 import { compareOrder, getField, hasWords, linesWith, linkName, marksIn, newId, orderBetween, rowsIn, searchWords, tagsIn } from '../shared/records.js'
 import { importBackup, LOCKED, needsPassword, openTomatoBackup } from './backup.js'
 import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
-import { askNote, askReminder, backupIfDue, convertNote, isBackupOn, isDue, remindTime, saveBackup, saveMarkdown, setBackupOn, showTime, showVersions } from './extras.js'
+import { askMove, askNote, askReminder, backupIfDue, convertNote, isBackupOn, isDue, remindTime, saveBackup, saveMarkdown, setBackupOn, showAbout, showTime, showVersions } from './extras.js'
 import { importMarkdown, isMarkdown } from './import.js'
 import { renderMarkdown, setTask } from './markdown.js'
 import { addImages, forgetImages, isImage, showImages } from './pictures.js'
@@ -21,6 +21,8 @@ let engine
 // The tag that is chosen, or null for all notes
 let filter = null
 let showBin = false
+// The ids of the notes that are selected, or null while none can be
+let selected = null
 
 // Reading
 
@@ -158,6 +160,76 @@ function plainText(note) {
     : typeOf(note) === 'counter' ? rows.map(row => `${getField(row, 'text')}: ${getField(row, 'count') ?? 0}`).join('\n')
       : rows.map(row => `${getField(row, 'done') ? '[x]' : '[ ]'} ${getField(row, 'text')}`).join('\n')
   return [titleOf(note), content].filter(Boolean).join('\n\n')
+}
+
+// Several notes at once
+
+function select(ids) {
+  selected = ids && new Set(ids)
+  refreshNow()
+}
+
+function toggleSelected(id) {
+  const ids = new Set(selected)
+  ids.delete(id) || ids.add(id)
+  select(ids)
+}
+
+function renderSelection() {
+  const notes = selected ? visibleNotes() : []
+  if (selected) {
+    // What a search or a tag hides must not be changed unseen
+    selected = new Set(notes.map(note => note.id).filter(id => selected.has(id)))
+  }
+  const bar = $('selection')
+  const chosen = notes.filter(note => selected.has(note.id))
+  const looks = JSON.stringify([Boolean(selected), notes.length, chosen.map(note => [note.id, isPinned(note)])])
+  if (bar.dataset.looks === looks) {
+    return
+  }
+  bar.dataset.looks = looks
+  const focused = bar.contains(document.activeElement) && document.activeElement.textContent
+  bar.hidden = !selected
+  $('heading').parentElement.hidden = Boolean(selected)
+  if (!selected) {
+    bar.replaceChildren()
+    return
+  }
+  const ids = chosen.map(note => note.id)
+  const pinned = chosen.length > 0 && chosen.every(isPinned)
+  const action = (text, onclick, extra = '') => h('button', { type: 'button', className: `text-button ${extra}`, disabled: ids.length === 0, onclick }, text)
+  bar.replaceChildren(
+    iconButton('close', 'Stop selecting', () => select(null)),
+    h('span', { className: 'caps', role: 'status' }, `${ids.length} selected`),
+    ids.length < notes.length && h('button', { type: 'button', className: 'text-button', onclick: () => select(notes.map(note => note.id)) }, 'All'),
+    action(pinned ? 'Unpin' : 'Pin', async () => {
+      await engine.updateAll(ids, { pinned: !pinned })
+      select(null)
+    }),
+    action('Tag', () => tagSelected(ids)),
+    action('Delete', async () => {
+      await engine.updateAll(ids, { trashed: Date.now() })
+      select(null)
+      showMessage(ids.length === 1 ? 'Moved to the bin' : `${ids.length} notes moved to the bin`, async () => {
+        await engine.updateAll(ids, { trashed: 0 })
+        refresh()
+      })
+    }, 'danger'))
+  if (focused) {
+    [...bar.querySelectorAll('button')].find(button => button.textContent === focused && !button.disabled)?.focus()
+  }
+}
+
+const readTags = text => [...new Set(text.split(',').map(tag => tag.trim().replace(/^#/, '')).filter(Boolean))]
+
+async function tagSelected(ids) {
+  const text = await ask({ title: 'Add tags', text: 'With commas between them. Notes that are read only stay as they are.', action: 'Add', input: 'text' })
+  const tags = readTags(text ?? '')
+  if (tags.length > 0) {
+    await engine.addTags(ids, tags)
+    select(null)
+    showMessage('Tags added')
+  }
 }
 
 // Reminders whose time has come stay on top until they are done
@@ -352,21 +424,38 @@ function pinnedContent(note) {
 function buildEntry(note) {
   const info = noteInfo(note)
   const words = searchWords(search.value)
-  const open = () => showBin ? null : openEditor(note.id)
+  const isSelected = selected?.has(note.id)
+  const open = () => showBin ? null : selected ? toggleSelected(note.id) : openEditor(note.id)
+  // Alt with up or down moves the note among those that are pinned like it
+  const move = event => {
+    const down = event.key === 'ArrowDown'
+    if (!event.altKey || (!down && event.key !== 'ArrowUp')) {
+      return
+    }
+    event.preventDefault()
+    const group = visibleNotes().filter(other => isPinned(other) === isPinned(note)).map(other => other.id)
+    const target = group[group.indexOf(note.id) + (down ? 1 : -1)]
+    if (target && !showBin && !selected) {
+      moveTo(sortedNotes(), note.id, target, down)
+    }
+  }
   return h('article', {
     className: 'note',
     'data-id': note.id,
     'data-group': String(isPinned(note)),
     onclick: event => {
-      if (!event.target.closest('button, input, a') && !getSelection().toString()) {
+      if ((event.ctrlKey || event.metaKey) && !showBin && !event.target.closest('input, a')) {
+        toggleSelected(note.id)
+      } else if (!event.target.closest('button, input, a') && !getSelection().toString()) {
         open()
       }
     }
   },
   h('h2', {},
-    h('button', { type: 'button', onclick: open, disabled: showBin }, ...marked(nameOf(note), words)),
+    selected && h('input', { type: 'checkbox', className: 'pick', checked: isSelected, 'data-key': `pick-${note.id}`, 'aria-label': `Select ${titleOf(note) || 'this note'}`, onchange: () => toggleSelected(note.id) }),
+    h('button', { type: 'button', 'data-key': `note-${note.id}`, 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown', onclick: event => event.ctrlKey || event.metaKey || open(), onkeydown: move, disabled: showBin }, ...marked(nameOf(note), words)),
     info && h('span', { className: 'note-info' }, info)),
-  words.length > 0 ? hits(note, words) : !showBin && isPinned(note) && pinnedContent(note),
+  words.length > 0 ? hits(note, words) : !showBin && !selected && isPinned(note) && pinnedContent(note),
   showBin && h('div', { className: 'actions' },
     h('button', { type: 'button', className: 'text-button', onclick: () => change(note.id, { trashed: 0 }) }, 'Restore'),
     h('button', { type: 'button', className: 'text-button danger', onclick: () => deleteForGood([note]) }, 'Delete')))
@@ -378,7 +467,7 @@ function renderList() {
   const notes = visibleNotes()
   const focused = document.activeElement?.dataset?.key
   const wanted = notes.map(note => {
-    const looks = JSON.stringify([showBin, searchWords(search.value), isDue(note), imagesOf(note.id).length, note.f, rowsOf(note.id).map(row => [row.id, row.f])])
+    const looks = JSON.stringify([showBin, selected && selected.has(note.id), searchWords(search.value), isDue(note), imagesOf(note.id).length, note.f, rowsOf(note.id).map(row => [row.id, row.f])])
     const shown = shownEntries.get(note.id)
     if (shown?.looks === looks) {
       return shown.entry
@@ -502,7 +591,7 @@ function openEditor(id, isNew = false) {
     className: 'tags',
     placeholder: 'Tags, with commas',
     'aria-label': 'Tags',
-    onchange: event => change(id, { tags: [...new Set(event.target.value.split(',').map(tag => tag.trim().replace(/^#/, '')).filter(Boolean))] })
+    onchange: event => change(id, { tags: readTags(event.target.value) })
   })
 
   open.images = h('div', { className: 'images' })
@@ -789,6 +878,7 @@ function noteMenu(id) {
     !readOnly && open.type === 'text' && !open.markdown && ['Link to a note', () => insertLink(false)],
     !readOnly && open.type !== 'counter' && (rowsOf(id).length > 0 || open.add?.value.trim() || rowsIn(getField(note, 'body') ?? '', true).length > 0) &&
       [open.type === 'text' ? 'Make it a checklist' : 'Make it a note', () => convert(id)],
+    !readOnly && open.type !== 'text' && Boolean(rowsOf(id).length > 0 || open.add?.value.trim()) && ['Move rows', () => moveRows(id)],
     !readOnly && ['Older versions', () => showVersions(engine, id, refresh)],
     ['Read only', () => change(id, { readOnly: !readOnly }), readOnly],
     done.length > 0 && !readOnly && null,
@@ -810,14 +900,36 @@ function noteMenu(id) {
   ]
 }
 
-async function convert(id) {
-  // A row that was typed but not confirmed with Enter
+// A row that was typed but not confirmed with Enter
+async function addTyped(id) {
   const text = open.add?.value ?? ''
   if (text.trim()) {
     open.add.value = ''
     keepDraft(id, '')
     await addRows(id, text)
   }
+}
+
+async function moveRows(id) {
+  await addTyped(id)
+  const type = typeOf(engine.get(id))
+  const others = sortedNotes().filter(note => note.id !== id && typeOf(note) === type && !getField(note, 'readOnly'))
+  askMove(rowsOf(id), others.map(note => [note.id, titleOf(note) || getField(rowsOf(note.id)[0] ?? { f: {} }, 'text') || 'Untitled']), async (rows, target) => {
+    const list = target ?? (await engine.addNote(type, { tags: tagsOf(engine.get(id)) })).id
+    const back = await engine.moveRows(rows.map(row => ({ id: row })), list)
+    refresh()
+    showMessage(target ? `Moved to ${titleOf(engine.get(target)) || 'the other list'}` : 'Moved to a new list', async () => {
+      await engine.moveRows(back, id)
+      if (!target) {
+        await deleteIfEmpty(list)
+      }
+      refresh()
+    })
+  })
+}
+
+async function convert(id) {
+  await addTyped(id)
   await convertNote(engine, id, refreshNow)
 }
 
@@ -984,6 +1096,7 @@ async function mainMenu() {
     showBin
       ? ['Back to notes', () => { leaveBin(); refreshNow() }]
       : ['Bin', () => { leaveBin(); showBin = true; refreshNow() }],
+    !showBin && sortedNotes().length > 1 && ['Select notes', () => select([])],
     showBin && trashed.length > 0 && ['Empty bin', () => deleteForGood(trashed)],
     null,
     ['Sync', () => isPopup && !linked() ? openTab('?sync') : showSync()],
@@ -1012,6 +1125,12 @@ async function mainMenu() {
       document.documentElement.dataset.theme = isLight ? 'dark' : 'light'
     }, isLight],
     ['Keyboard shortcuts', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' })],
+    ['About', () => showAbout(chrome.runtime.getManifest().version)],
+    isPopup && null,
+    isPopup && ['Open beside the page', async () => {
+      await chrome.sidePanel.open({ windowId })
+      window.close()
+    }],
     isPopup && ['Open in a tab', () => openTab()]
   ]
 }
@@ -1031,6 +1150,7 @@ function refreshNow() {
   $('heading').textContent = showBin ? 'Bin' : 'Notes'
   renderTags()
   renderReminders()
+  renderSelection()
   renderList()
   if (open && editor.open) {
     renderEditor()
@@ -1062,10 +1182,17 @@ $('file').addEventListener('change', () => $('file').files[0] && readFiles([...$
 $('image-file').addEventListener('change', () => takeImages([...$('image-file').files]))
 search.addEventListener('input', refresh)
 makeSortable(list, {
-  onMove: (id, target, after) => showBin ? null : moveTo(sortedNotes(), id, target, after)
+  onMove: (id, target, after) => showBin || selected ? null : moveTo(sortedNotes(), id, target, after)
 })
+// Known before the menu is used: the panel only opens right after a click
+const windowId = isPopup ? (await chrome.windows.getCurrent()).id : null
 document.addEventListener('keydown', event => {
-  if (event.key === '/' && !event.target.closest('input, textarea, dialog')) {
+  if (event.key === 'Escape' && selected && !document.querySelector('dialog[open], .menu')) {
+    // In the toolbar window this key would also close it
+    event.preventDefault()
+    select(null)
+  }
+  if (event.key === '/' && !selected && !event.target.closest('input, textarea, dialog')) {
     event.preventDefault()
     search.focus()
   }

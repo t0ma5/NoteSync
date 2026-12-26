@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
@@ -50,9 +51,11 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -104,11 +107,16 @@ fun ListScreen(
     var words by rememberSaveable { mutableStateOf<String?>(null) }
     var chosenTag by rememberSaveable { mutableStateOf<String?>(null) }
     var toDelete by remember { mutableStateOf<List<String>>(emptyList()) }
+    // The notes that are selected, or null while none can be
+    var selected by rememberSaveable { mutableStateOf<List<String>?>(null) }
+    var askTags by rememberSaveable { mutableStateOf(false) }
+    var showAbout by rememberSaveable { mutableStateOf(false) }
     val tags = notes.tags()
     val tag = tags.find { it.equals(chosenTag, ignoreCase = true) }?.takeIf { !inBin }
     LaunchedEffect(startSearch) {
         if (startSearch) {
             inBin = false
+            selected = null
             words = ""
             onSearching()
         }
@@ -124,14 +132,41 @@ fun ListScreen(
         if (shown[order.first()]?.flag("pinned") == true) order + rest else rest + order
     }
 
-    BackHandler(inBin || words != null) {
-        if (words != null) words = null else inBin = false
+    // Only those that a search or a tag doesn't hide, so nothing is changed unseen
+    val chosen = selected?.filter { it in shown }
+
+    BackHandler(inBin || words != null || selected != null) {
+        if (selected != null) selected = null else if (words != null) words = null else inBin = false
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         TopRow {
             val search = words
-            if (search != null) {
+            if (chosen != null) {
+                val pinned = chosen.isNotEmpty() && chosen.all { shown.getValue(it).flag("pinned") }
+                IconAction(R.drawable.ic_close, stringResource(R.string.stop_selecting), { selected = null }, Modifier.padding(start = 6.dp))
+                Caps(stringResource(R.string.selected_count, chosen.size), Modifier.weight(1f).padding(start = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }, MaterialTheme.typography.labelLarge)
+                if (chosen.isNotEmpty()) {
+                    val delete = {
+                        notes.update(chosen, "trashed" to System.currentTimeMillis())
+                        selected = null
+                        messages.show(resources.getQuantityString(R.plurals.notes_to_bin, chosen.size, chosen.size)) { notes.update(chosen, "trashed" to 0) }
+                    }
+                    Box(Modifier.clickable(role = Role.Button, onClick = delete).heightIn(min = 48.dp).padding(horizontal = 12.dp), Alignment.Center) {
+                        Caps(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                MenuAction(R.drawable.ic_more, stringResource(R.string.menu)) {
+                    listOfNotNull(
+                        Choice(R.string.select_all) { selected = ids },
+                        Choice(if (pinned) R.string.unpin else R.string.pin) {
+                            notes.update(chosen, "pinned" to !pinned)
+                            selected = null
+                        }.takeIf { chosen.isNotEmpty() },
+                        Choice(R.string.add_tags) { askTags = true }.takeIf { chosen.isNotEmpty() },
+                    )
+                }
+            } else if (search != null) {
                 val focus = remember { FocusRequester() }
                 LaunchedEffect(Unit) { focus.requestFocus() }
                 PlainField(
@@ -163,6 +198,7 @@ fun ListScreen(
                     } else {
                         listOfNotNull(
                             Choice(R.string.bin) { inBin = true },
+                            Choice(R.string.select_notes) { selected = emptyList() }.takeIf { ids.size > 1 },
                             Choice(R.string.sync, action = onSync),
                             Choice(R.string.add_shared, action = onAddShared),
                             onPeople?.let { Choice(R.string.people, action = it) },
@@ -179,6 +215,7 @@ fun ListScreen(
                                 }
                             },
                             Choice(R.string.light_theme, light, divider = true) { onLight(!light) },
+                            Choice(R.string.about) { showAbout = true },
                         )
                     }
                 }
@@ -217,14 +254,27 @@ fun ListScreen(
                         BinEntry(notes, note, searched, { notes.update(id, "trashed" to 0) }, { toDelete = listOf(id) })
                     } else {
                         // Moving among notes that a search or a tag hides would put it in unexpected places
-                        val canMove = tag == null && words.isNullOrBlank()
-                        Entry(notes, note, searched, reorder, group, canMove, messages) { onOpen(id, false) }
+                        val canMove = tag == null && words.isNullOrBlank() && chosen == null
+                        Entry(notes, note, searched, reorder, group, canMove, chosen?.contains(id), messages) {
+                            if (chosen == null) onOpen(id, false) else selected = if (id in chosen) chosen - id else chosen + id
+                        }
                     }
                 }
             }
         }
     }
 
+    if (showAbout) {
+        AboutBox(messages, { showAbout = false })
+    }
+    if (askTags && chosen != null) {
+        TagsBox({ askTags = false }) {
+            notes.addTags(chosen, it)
+            askTags = false
+            selected = null
+            messages.show(resources.getString(R.string.tags_added))
+        }
+    }
     if (toDelete.isNotEmpty()) {
         val extra = if (toDelete.any(notes::isShared)) stringResource(R.string.shared_stays) else ""
         DeleteQuestion(R.plurals.delete_many, toDelete.size, { toDelete = emptyList() }, extra) {
@@ -332,8 +382,9 @@ private fun Hits(notes: Notes, note: Record, searched: List<String>) {
     }
 }
 
+// isSelected: null while notes can't be selected
 @Composable
-private fun Entry(notes: Notes, note: Record, searched: List<String>, reorder: Reorder, group: List<String>, canMove: Boolean, messages: Messages, onOpen: () -> Unit) {
+private fun Entry(notes: Notes, note: Record, searched: List<String>, reorder: Reorder, group: List<String>, canMove: Boolean, isSelected: Boolean?, messages: Messages, onOpen: () -> Unit) {
     val resources = LocalResources.current
     val id = note.id
     val moveToBin = {
@@ -349,20 +400,27 @@ private fun Entry(notes: Notes, note: Record, searched: List<String>, reorder: R
         if (canMove && index < group.lastIndex) CustomAccessibilityAction(stringResource(R.string.move_down)) { notes.moveTo(id, swapped(index + 1)); true } else null,
     )
     val drag = if (canMove) Modifier.dragToMove(reorder, id, group, longPress = true) { notes.moveTo(id, it) } else Modifier
-    Column(
+    val react = if (isSelected == null) Modifier.clickable(onClick = onOpen) else Modifier.toggleable(isSelected, role = Role.Checkbox) { onOpen() }
+    Row(
         Modifier
-            .swipeAway(reorder.dragged == null, moveToBin)
-            .clickable(onClick = onOpen)
+            .swipeAway(reorder.dragged == null && isSelected == null, moveToBin)
+            .then(react)
             .then(drag)
-            .semantics { customActions = actions }
+            .semantics { if (isSelected == null) customActions = actions }
             .fillMaxWidth()
             .padding(horizontal = SidePadding, vertical = 14.dp),
+        Arrangement.spacedBy(14.dp),
     ) {
-        NameLine(notes, note, searched)
-        if (searched.isNotEmpty()) {
-            Hits(notes, note, searched)
-        } else if (note.flag("pinned")) {
-            PinnedContent(notes, note)
+        if (isSelected != null) {
+            Square(isSelected, Modifier.padding(top = 3.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            NameLine(notes, note, searched)
+            if (searched.isNotEmpty()) {
+                Hits(notes, note, searched)
+            } else if (note.flag("pinned") && isSelected == null) {
+                PinnedContent(notes, note)
+            }
         }
     }
 }

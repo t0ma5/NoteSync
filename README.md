@@ -104,8 +104,13 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
   Android, share text, a link or an image from any app to NoteSync and choose a note, or a new one. Nothing is read from
   a page before you choose Save there or press the keys for it. Marked text keeps its links, headings and lists. On the phone, marked text can also
   be saved from the menu that Android shows for it → NoteSync.
-- **Keys** (browser): Alt+N opens the notes on any page, Alt+S saves the marked text, or the whole page when nothing is
-  marked. Menu → Keyboard shortcuts changes them.
+- **Beside the page** (browser): menu → Open beside the page, or Alt+B. The toolbar window closes with every click outside of
+  it; the notes in the side panel stay.
+- **Keys** (browser): Alt+N opens the notes on any page, Alt+B shows them beside it, and Alt+S saves the marked text, or the
+  whole page when nothing is marked. Menu → Keyboard shortcuts changes them. In the list, Alt+Up and Alt+Down move the note
+  that has the focus, and in a checklist the row.
+- **Several notes at once:** menu → Select notes, or a click with Ctrl in the browser. Then pin them, add tags or delete them.
+- **Rows to another list:** menu of a checklist or counter → Move rows.
 - **Search:** finds notes that have all the words, in any order and place. Capitals and accents make no difference, so
   `aakkoset` finds `Ääkköset`. The places are marked in the list.
 - **From a text to a checklist and back:** note menu → Make it a checklist, or Make it a note. Each line becomes a row, and
@@ -132,6 +137,8 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
   the browser they can also be dropped on the window. The first heading or the name of the file becomes the title, a file
   with nothing but tasks a checklist. Of the fields at the start of a file, `tags` and `title` are kept. Images are
   only found in a zip. A note that is here already is not added again.
+- **Updates:** menu → About → Check for updates asks GitHub for the newest release, only when it is pressed. Nothing is
+  installed by itself.
 - **Weekly backup:** a file in the folder for downloads, under `NoteSync`. It can be turned off in the menu. It runs
   when the notes are opened, and needs Android 10 or later on the phone. Older files are not deleted.
 

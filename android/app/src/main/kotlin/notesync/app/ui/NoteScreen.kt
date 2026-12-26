@@ -120,7 +120,7 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
 
     val saveTags = {
         newTags?.let { text ->
-            notes.update(id, "tags" to text.split(',').map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }.distinct())
+            notes.update(id, "tags" to tagsFrom(text))
             newTags = null
         }
     }
@@ -150,6 +150,13 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
         messages.show(resources.getString(if (before.body == null) R.string.now_note else R.string.now_checklist)) { notes.restore(id, before) }
     }
     val canConvert = type != COUNTER && !readOnly && (rows.isNotEmpty() || newRow.isNotBlank() || rowsIn(note.text("body"), isNote = true).isNotEmpty())
+    var askMove by rememberSaveable { mutableStateOf(false) }
+    val startMove = {
+        notes.addRows(id, newRow)
+        newRow = ""
+        askMove = true
+    }
+    val canMove = type != TEXT && !readOnly && (rows.isNotEmpty() || newRow.isNotBlank())
     val nothingToShare = stringResource(R.string.nothing_to_share)
     val share = {
         saveTags()
@@ -187,7 +194,7 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
                 stringResource(if (pinned) R.string.unpin else R.string.pin),
                 { notes.update(id, "pinned" to !pinned) },
             )
-            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, share, { showRemind = true }, { showVersions = true }, { pickImages.launch(PickVisualMediaRequest(ImageOnly)) }, { addImages(context.copiedImages()) }, { askLink = true }.takeIf { type == TEXT && !formatted }, convert.takeIf { canConvert }, close)
+            NoteMenu(notes, id, readOnly, done, messages, { askDeleteDone = true }, share, { showRemind = true }, { showVersions = true }, { pickImages.launch(PickVisualMediaRequest(ImageOnly)) }, { addImages(context.copiedImages()) }, { askLink = true }.takeIf { type == TEXT && !formatted }, convert.takeIf { canConvert }, startMove.takeIf { canMove }, close)
         }
         LazyColumn(
             Modifier.page().weight(1f),
@@ -287,6 +294,21 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
     if (askLink) {
         LinkBox(notes, id, { askLink = false }, putLink)
     }
+    if (askMove && type != TEXT) {
+        MoveBox(notes, note, { askMove = false }) { moved, target ->
+            askMove = false
+            val list = target?.id ?: notes.addNote(type, null).also { notes.addTags(listOf(it), note.list("tags")) }
+            val back = notes.moveRows(moved.map { it to null }, list)
+            val name = target?.text("title").orEmpty()
+            val text = if (target == null) resources.getString(R.string.moved_new) else if (name.isEmpty()) resources.getString(R.string.moved) else resources.getString(R.string.moved_to, name)
+            messages.show(text) {
+                notes.moveRows(back, id)
+                if (target == null) {
+                    notes.deleteIfEmpty(list)
+                }
+            }
+        }
+    }
     if (showRemind) {
         RemindBox(notes, note, messages) { showRemind = false }
     }
@@ -318,6 +340,8 @@ private fun NoteMenu(
     onLink: (() -> Unit)?,
     // Null for what can't become a list or a text
     onConvert: (() -> Unit)?,
+    // Null without rows
+    onMove: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
     val resources = LocalResources.current
@@ -338,6 +362,7 @@ private fun NoteMenu(
             onLink?.let { Choice(R.string.link_note, action = it) }.takeIf { !readOnly },
             Choice(R.string.remind_me, true.takeIf { (notes.get(id)?.number("remind") ?: 0) > 0 }, action = onRemind),
             onConvert?.let { Choice(if (notes.get(id)?.text("type") == TEXT) R.string.make_checklist else R.string.make_note, action = it) },
+            onMove?.let { Choice(R.string.move_rows, action = it) },
             Choice(R.string.older_versions, action = onVersions).takeIf { !readOnly },
             Choice(R.string.read_only, readOnly) { notes.update(id, "readOnly" to !readOnly) },
             Choice(R.string.uncheck_all, divider = true) { notes.update(done.map { it.id }, "done" to false) }.takeIf { done.isNotEmpty() && !readOnly },

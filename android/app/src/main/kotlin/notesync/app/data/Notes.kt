@@ -167,14 +167,17 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
         return record
     }
 
-    fun update(ids: List<String>, vararg values: Pair<String, Any?>) {
-        put(ids.flatMap { id ->
+    fun update(ids: List<String>, vararg values: Pair<String, Any?>) = updateEach(ids.map { it to values.toMap() })
+
+    // Several records, saved in one go
+    private fun updateEach(list: List<Pair<String, Map<String, Any?>>>) {
+        put(list.flatMap { (id, values) ->
             val entry = entries[id]
             if (entry?.space != null && entry.record.kind == "note") {
-                val (own, shared) = values.partition { it.first in OWN_FIELDS }
+                val (own, shared) = values.toList().partition { it.first in OWN_FIELDS }
                 listOfNotNull(changed(entry.space, own.toMap()), changed(id, shared.toMap()))
             } else {
-                listOfNotNull(changed(id, values.toMap()))
+                listOfNotNull(changed(id, values))
             }
         })
     }
@@ -285,6 +288,43 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
             "order" to orderBetween(imagesOf(noteId).lastOrNull()?.text("order").orEmpty(), null), "created" to System.currentTimeMillis(),
         )
         put(listOf(Entry(Record(id, "image").with(values, clock), space = entries[noteId]?.space)))
+    }
+
+    // Adds tags to several notes. Those that are read only stay as they are.
+    fun addTags(ids: List<String>, tags: List<String>) = updateEach(
+        ids.mapNotNull(::get).filter { !it.flag("readOnly") }.map { note ->
+            val before = note.list("tags")
+            note.id to mapOf("tags" to before + tags.filter { tag -> before.none { it.equals(tag, ignoreCase = true) } })
+        }
+    )
+
+    // Moves rows to another note of the same type. rows: their ids, each with its order there; null = at the end. Returns
+    // the same for the way back.
+    fun moveRows(rows: List<Pair<String, String?>>, noteId: String): List<Pair<String, String?>> {
+        val space = entries[noteId]?.space
+        var last = rows(noteId).lastOrNull()?.text("order").orEmpty()
+        val moved = mutableListOf<Entry>()
+        val back = mutableListOf<Pair<String, String?>>()
+        for ((id, order) in rows) {
+            val entry = entries[id]?.takeIf { !it.record.isGone } ?: continue
+            if (order == null) {
+                last = orderBetween(last, null)
+            }
+            val place = mapOf("note" to noteId, "order" to (order ?: last))
+            val before = entry.record.text("order")
+            if (entry.space == space) {
+                moved += listOfNotNull(changed(id, place))
+                back += id to before
+            } else {
+                // A shared note lies in another vault, so there it is a new row
+                val copy = Record(newId(), "item").with(entry.record.f.mapValues { it.value.value } + place, clock)
+                moved += Entry(copy, space = space)
+                moved += listOfNotNull(changed(id, mapOf("gone" to true)))
+                back += copy.id to before
+            }
+        }
+        put(moved)
+        return back
     }
 
     // Returns what brings the row back

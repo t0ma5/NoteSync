@@ -200,6 +200,14 @@
     <string name="now_checklist">Now a checklist</string>
     <string name="now_note">Now a note</string>
     <string name="linked_from">Linked from</string>
+    <string name="move_rows">Move rows</string>
+    <string name="move_which">Which ones?</string>
+    <string name="move_where">Where to?</string>
+    <string name="new_list">New list</string>
+    <string name="next">Next</string>
+    <string name="moved">Moved</string>
+    <string name="moved_to">Moved to %1$s</string>
+    <string name="moved_new">Moved to a new list</string>
     <string name="older_versions">Older versions</string>
     <string name="versions_text">What this note was before it was changed on this phone, or by a sync.</string>
     <string name="versions_none">None yet. A version is kept when you change a note again after a while, or delete a lot at once.</string>
@@ -226,4 +234,27 @@
     <string name="weekly_on">Saved once a week in Download, in “NoteSync”</string>
     <string name="weekly_off">Weekly backup is off</string>
     <string name="backup_failed">The weekly backup could not be saved</string>
+
+    <string name="select_notes">Select notes</string>
+    <string name="select_all">Select all</string>
+    <string name="stop_selecting">Stop selecting</string>
+    <string name="selected_count">%1$d selected</string>
+    <plurals name="notes_to_bin">
+        <item quantity="one">%1$d note moved to the bin</item>
+        <item quantity="other">%1$d notes moved to the bin</item>
+    </plurals>
+    <string name="add_tags">Add tags</string>
+    <string name="add_tags_text">With commas between them. Notes that are read only stay as they are.</string>
+    <string name="tags_added">Tags added</string>
+
+    <string name="about">About</string>
+    <string name="about_text">Free software under the AGPL-3.0, without any warranty.</string>
+    <string name="source_code">Source code</string>
+    <string name="check_updates">Check for updates</string>
+    <string name="update_asking">Asking GitHub</string>
+    <string name="update_none">This is the newest version.</string>
+    <string name="update_out">Version %1$s is out. It installs over this one and keeps the notes.</string>
+    <string name="update_failed">GitHub can’t be reached, or has no answer now.</string>
+    <string name="download">Download</string>
+    <string name="no_browser">No browser here. The address is %1$s</string>
 </resources>

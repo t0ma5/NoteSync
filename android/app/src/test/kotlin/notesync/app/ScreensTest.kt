@@ -28,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -40,17 +41,6 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Before
-import org.junit.Rule
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.Robolectric
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 import notesync.app.data.CHECKLIST
 import notesync.app.data.Clock
 import notesync.app.data.Database
@@ -68,6 +58,17 @@ import notesync.app.ui.NotesScreens
 import notesync.app.ui.NotesTheme
 import notesync.app.ui.SyncBox
 import notesync.app.widget.TapActivity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 // Runs the real app without a phone, and saves pictures of it in build/screenshots
 @RunWith(RobolectricTestRunner::class)
@@ -452,6 +453,63 @@ class ScreensTest {
         rule.onNodeWithText("Party #Fun").assertIsDisplayed()
         rule.onNodeWithText("Trip to Tampere").assertDoesNotExist()
         assertEquals(1, notes.tags().count { it.equals("fun", ignoreCase = true) })
+    }
+
+    @Test
+    fun `several notes at once`() {
+        fill()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Select notes").performClick()
+        rule.onNodeWithText("0 SELECTED").assertIsDisplayed()
+        rule.onNodeWithText("Work").performClick()
+        rule.onNodeWithText("Cups").performClick()
+        rule.onNodeWithText("2 SELECTED").assertIsDisplayed()
+        picture("select")
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Pin").performClick()
+        rule.waitForIdle()
+        assertTrue(listOf("Work", "Cups").all { notes.findByTitle(it)!!.flag("pinned") })
+        rule.onNodeWithText("TRAVEL").performClick()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Select notes").assertDoesNotExist()
+        rule.onNodeWithText("Bin").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("ALL").performClick()
+        val count = notes.list().size
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Select notes").performClick()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Select all").performClick()
+        rule.onNodeWithText("$count SELECTED").assertIsDisplayed()
+        rule.onNodeWithText("DELETE").performClick()
+        rule.waitUntil { notes.bin().size == count }
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitUntil { notes.list().size == count }
+        rule.onNodeWithContentDescription("New note").assertIsDisplayed()
+    }
+
+    @Test
+    fun `rows go to another list, and About`() {
+        fill()
+        rule.onNodeWithText("Work").performClick()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Move rows").performClick()
+        rule.onAllNodesWithText("Call Mika").onLast().performClick()
+        picture("move-rows")
+        rule.onNodeWithText("NEXT").performClick()
+        picture("move-where")
+        rule.onNodeWithText("Shopping").performClick()
+        rule.waitForIdle()
+        assertTrue(notes.rows(notes.findByTitle("Shopping")!!.id).any { it.text("text") == "Call Mika" })
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitForIdle()
+        assertTrue(notes.rows(notes.findByTitle("Work")!!.id)[2].text("text") == "Call Mika")
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("About").performScrollTo().performClick()
+        rule.onNodeWithText("CHECK FOR UPDATES").assertIsDisplayed()
+        picture("about")
+        rule.onNodeWithText("CLOSE").performClick()
     }
 
     @Test

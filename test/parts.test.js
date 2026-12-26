@@ -52,7 +52,7 @@ test('fixed values', async () => {
   if (!existsSync(file)) {
     writeFileSync(file, JSON.stringify(actual, null, 2) + '\n')
   }
-  const { tags, rows, noteRows, search, lines, files, records, ...expected } = JSON.parse(readFileSync(file, 'utf8'))
+  const { tags, rows, noteRows, search, lines, files, newer, records, ...expected } = JSON.parse(readFileSync(file, 'utf8'))
   assert.deepEqual(actual, expected)
 })
 
