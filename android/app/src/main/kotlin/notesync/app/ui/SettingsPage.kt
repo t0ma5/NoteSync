@@ -75,9 +75,9 @@ fun SettingsPage(
         }
         Column(Modifier.page().weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 32.dp)) {
             Group(R.string.sync)
-            Press(stringResource(R.string.sync), if (sync.isLinked) describe(sync.status) else stringResource(R.string.sync_none), onSync)
+            Press(stringResource(R.string.sync), if (sync.isLinked) describe(sync.status) else stringResource(R.string.sync_none), onClick = onSync)
             if (onPeople != null) {
-                Press(stringResource(R.string.people), stringResource(R.string.people_note), onPeople)
+                Press(stringResource(R.string.people), stringResource(R.string.people_note), onClick = onPeople)
             }
 
             Group(R.string.look)
@@ -91,9 +91,9 @@ fun SettingsPage(
 
             Group(R.string.backup)
             files.weekly?.let { Setting(R.string.weekly_backup, R.string.weekly_note, it, files.onWeekly) }
-            Press(stringResource(R.string.save_backup), stringResource(if (sync.isLinked) R.string.save_note else R.string.save_note_plain), files.save)
-            Press(stringResource(R.string.import_short), stringResource(R.string.import_note), files.open)
-            Press(stringResource(R.string.export_markdown), stringResource(R.string.export_note), files.export)
+            Press(stringResource(R.string.save_backup), stringResource(if (sync.isLinked) R.string.save_note else R.string.save_note_plain), onClick = files.save)
+            Press(stringResource(R.string.import_short), stringResource(R.string.import_note), onClick = files.open)
+            Press(stringResource(R.string.export_markdown), stringResource(R.string.export_note), onClick = files.export)
 
             Group(R.string.about)
             Updates(messages, newest)
