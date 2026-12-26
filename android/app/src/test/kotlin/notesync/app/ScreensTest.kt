@@ -228,25 +228,26 @@ class ScreensTest {
         assertTrue(notes.list().single { it.text("title") == "Trip to Tampere" }.text("body").contains("New "))
     }
 
-    // The pairing window is only looked at: with a text field in a dialog, also one without any code of this app, the
-    // imitated Android never comes to rest. Reading codes and connecting are in SyncTest.
-    @Test
+    @Test(timeout = 60_000)
     fun `the pairing window`() {
-        rule.mainClock.autoAdvance = false
-        rule.runOnUiThread {
-            rule.activity.setContent {
-                NotesTheme(false) {
-                    val scope = rememberCoroutineScope()
-                    SyncBox(app.sync!!, scope, remember { Messages(scope, SnackbarHostState(), "") }) {}
-                }
-            }
-        }
-        // Opens the window and gives it its size
-        repeat(5) {
-            rule.mainClock.advanceTimeBy(100)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
-        }
-        picture("sync-connect", wait = false)
+        openSetting("Sync")
+        rule.onNode(hasSetTextAction()).performTextInput("TN1.wrong")
+        rule.onNodeWithText("Connect").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("This code is not complete").fetchSemanticsNodes().isNotEmpty() }
+        picture("sync-connect")
+    }
+
+    @Test(timeout = 60_000)
+    fun `tags for several notes`() {
+        fill()
+        openMenu("Select notes")
+        rule.onNodeWithText("Cups").performClick()
+        openMenu("Add tags")
+        picture("add-tags")
+        rule.onNode(hasSetTextAction()).performTextInput("kitchen")
+        rule.onNodeWithText("Add").performClick()
+        rule.waitForIdle()
+        assertTrue("kitchen" in notes.tags())
     }
 
     @Test
