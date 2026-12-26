@@ -628,16 +628,27 @@ class DataTest {
             val back = notes.moveRows(notes.rows(week).take(2).map { it.id to null } + ("gone" to null), target)
             assertEquals(listOf("c") to before + listOf("a", "b"), texts(week) to texts(target))
             assertTrue(notes.rows(target).single { it.text("text") == "a" }.flag("done"))
+            // In the vault of its note, and only there
+            assertTrue(notes.rows(target).all { notes.spaceOf(it.id) == notes.spaceOf(target) })
+            assertEquals(5, notes.records("item").count { it.text("text") in listOf("a", "b", "c", "x", "y") })
             notes.moveRows(back, week)
             assertEquals(listOf("a", "b", "c") to before, texts(week) to texts(target))
         }
+        // Lists that can't take or give rows by now
+        val row = listOf(notes.rows(week).first().id to null)
+        for ((id, change) in listOf(later to ("trashed" to 1), shared to ("readOnly" to true), week to ("readOnly" to true))) {
+            notes.update(id, change)
+            assertTrue(notes.moveRows(row, if (id == week) add("New", "z") else id).isEmpty())
+        }
+        assertTrue(notes.moveRows(row, "gone").isEmpty())
+        assertEquals(listOf("a", "b", "c"), texts(week))
     }
 
     @Test
     fun `tags for several notes, and the version in a release`() {
         val (open, locked) = List(2) { notes.addNote(TEXT, "Home") }
         notes.update(locked, "readOnly" to true)
-        notes.addTags(listOf(open, locked, "gone"), listOf("home", "new"))
+        notes.addTags(listOf(open, locked, "gone"), listOf("home", "new", "New"))
         assertEquals(listOf("Home", "new") to listOf("Home"), notes.get(open)!!.list("tags") to notes.get(locked)!!.list("tags"))
         assertEquals("0.1.60", versionIn("""{"tag_name":"v0.1.60"}"""))
         assertEquals(listOf(null, null, null), listOf("""{"message":"no"}""", "oops{", """{"tag_name":"x"}""").map(::versionIn))

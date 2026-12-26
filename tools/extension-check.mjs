@@ -56,6 +56,8 @@ async function openBrowser(name) {
 
   return {
     problems,
+    // Windows and the side panel, not the toolbar window
+    countPages: async () => (await send('Target.getTargets', { filter: [{}] })).targetInfos.filter(({ url }) => url === `chrome-extension://${id}/app.html`).length,
     savedFiles: () => readdirSync(downloads, { recursive: true }).filter(file => file.endsWith('.notesync')),
     async runInBackground(expression) {
       const { targetInfos } = await send('Target.getTargets')
@@ -412,7 +414,7 @@ try {
   const chooseMenu = (menu, item) => `button('${menu}').click(); await wait(150); button('${item}', $('.menu')).click(); await wait(150);`
   await several.run("await until(() => titles().includes('Two')); " + chooseMenu('Menu', 'Select notes') + "button('Two').click(); await wait(100); button('Reading').click(); await wait(100)")
   await several.picture('select')
-  assert.equal(await several.run("return $('#selection .caps').textContent"), '2 selected')
+  assert.equal(await several.run("return $('#selected').textContent"), '2 selected')
   await several.run("button('Tag').click(); await wait(100); type($('#question input'), 'both, #Read'); button('Add', $('#question')).click(); await until(() => $('#selection').hidden)")
   assert.deepEqual(await several.run("return [...document.querySelectorAll('.chip')].map(chip => chip.textContent)"), ['All', 'both', 'read', 'saved'])
   // With a filter only what is shown counts
@@ -429,9 +431,19 @@ try {
   await several.run(`window.fetch = async () => new Response(JSON.stringify({ assets: [{ name: 'NoteSync-extension_99.0.0.zip' }] })); ${chooseMenu('Menu', 'About')} button('Check for updates').click(); await until(() => button('Download'))`)
   await several.picture('about')
   await several.run("button('Close').click()")
+  // "All" means what is shown now, not when selecting began
+  await several.run(chooseMenu('Menu', 'Select notes') + "button('saved').click(); await wait(100)")
+  assert.deepEqual(await several.run("button('All', $('#selection')).click(); await wait(100); return [$('#selected').textContent, titles().length + ' selected', document.activeElement !== document.body]").then(([a, b, c]) => [a === b, c]), [true, true])
+  assert.equal(await several.run("$('#stop-selecting').click(); await wait(100); return document.activeElement.id"), 'menu')
   await several.close()
   // Beside the page: the panel shows the same page as a tab
   assert.equal(await a.runInBackground("chrome.sidePanel.getOptions({}).then(({ path }) => [{ name: 'path', shortcut: path }])").then(([[, path]]) => path.endsWith('app.html')), true)
+  const small = await a.open('?popup')
+  const pagesBefore = await a.countPages()
+  // Here it is a tab, the only one of its window, so closing it would take the panel along
+  await small.run("window.close = () => {}; button('Menu').click(); await wait(150); button('Open beside the page', $('.menu')).click()")
+  await wait(1500)
+  assert.ok(await a.countPages() > pagesBefore, 'The side panel did not open')
   console.log('several notes at once, rows to another list, notes moved with the keys, About')
 
   // The weekly backup ran when the window was opened with notes in it, not again after that

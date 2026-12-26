@@ -181,16 +181,22 @@ function renderSelection() {
     // What a search or a tag hides must not be changed unseen
     selected = new Set(notes.map(note => note.id).filter(id => selected.has(id)))
   }
-  const bar = $('selection')
+  const bar = $('selected-actions')
   const chosen = notes.filter(note => selected.has(note.id))
-  const looks = JSON.stringify([Boolean(selected), notes.length, chosen.map(note => [note.id, isPinned(note)])])
+  const looks = JSON.stringify(selected && [notes.map(note => note.id), chosen.map(note => [note.id, isPinned(note)])])
   if (bar.dataset.looks === looks) {
     return
   }
   bar.dataset.looks = looks
   const focused = bar.contains(document.activeElement) && document.activeElement.textContent
-  bar.hidden = !selected
+  const isSwitched = $('selection').hidden === Boolean(selected)
+  // The bar goes away with the button that was pressed in it
+  const hadFocus = $('selection').contains(document.activeElement) || document.activeElement === document.body
+  $('selection').hidden = !selected
   $('heading').parentElement.hidden = Boolean(selected)
+  if (isSwitched && (selected || hadFocus)) {
+    $(selected ? 'stop-selecting' : 'menu').focus()
+  }
   if (!selected) {
     bar.replaceChildren()
     return
@@ -198,10 +204,9 @@ function renderSelection() {
   const ids = chosen.map(note => note.id)
   const pinned = chosen.length > 0 && chosen.every(isPinned)
   const action = (text, onclick, extra = '') => h('button', { type: 'button', className: `text-button ${extra}`, disabled: ids.length === 0, onclick }, text)
+  $('selected').textContent = `${ids.length} selected`
   bar.replaceChildren(
-    iconButton('close', 'Stop selecting', () => select(null)),
-    h('span', { className: 'caps', role: 'status' }, `${ids.length} selected`),
-    ids.length < notes.length && h('button', { type: 'button', className: 'text-button', onclick: () => select(notes.map(note => note.id)) }, 'All'),
+    ...(ids.length < notes.length ? [h('button', { type: 'button', className: 'text-button', onclick: () => select(notes.map(note => note.id)) }, 'All')] : []),
     action(pinned ? 'Unpin' : 'Pin', async () => {
       await engine.updateAll(ids, { pinned: !pinned })
       select(null)
@@ -917,6 +922,15 @@ async function moveRows(id) {
   askMove(rowsOf(id), others.map(note => [note.id, titleOf(note) || getField(rowsOf(note.id)[0] ?? { f: {} }, 'text') || 'Untitled']), async (rows, target) => {
     const list = target ?? (await engine.addNote(type, { tags: tagsOf(engine.get(id)) })).id
     const back = await engine.moveRows(rows.map(row => ({ id: row })), list)
+    if (back.length === 0) {
+      // Something else changed or removed them meanwhile
+      if (!target) {
+        await deleteIfEmpty(list)
+      }
+      refresh()
+      showMessage('Nothing was moved')
+      return
+    }
     refresh()
     showMessage(target ? `Moved to ${titleOf(engine.get(target)) || 'the other list'}` : 'Moved to a new list', async () => {
       await engine.moveRows(back, id)
@@ -1096,7 +1110,7 @@ async function mainMenu() {
     showBin
       ? ['Back to notes', () => { leaveBin(); refreshNow() }]
       : ['Bin', () => { leaveBin(); showBin = true; refreshNow() }],
-    !showBin && sortedNotes().length > 1 && ['Select notes', () => select([])],
+    !showBin && visibleNotes().length > 1 && ['Select notes', () => select([])],
     showBin && trashed.length > 0 && ['Empty bin', () => deleteForGood(trashed)],
     null,
     ['Sync', () => isPopup && !linked() ? openTab('?sync') : showSync()],
@@ -1128,8 +1142,12 @@ async function mainMenu() {
     ['About', () => showAbout(chrome.runtime.getManifest().version)],
     isPopup && null,
     isPopup && ['Open beside the page', async () => {
-      await chrome.sidePanel.open({ windowId })
-      window.close()
+      try {
+        await chrome.sidePanel.open({ windowId })
+        window.close()
+      } catch {
+        showMessage('This browser has no side panel')
+      }
     }],
     isPopup && ['Open in a tab', () => openTab()]
   ]
@@ -1172,6 +1190,8 @@ await clearOldBin()
 await finishRenames()
 $('menu').append(icon('menu'))
 $('new').append(icon('plus'))
+$('stop-selecting').append(icon('close'))
+$('stop-selecting').addEventListener('click', () => select(null))
 $('menu').addEventListener('click', async () => openMenu($('menu'), await mainMenu()))
 $('new').addEventListener('click', () => openMenu($('new'), [
   ['Note', () => createNote('text')],

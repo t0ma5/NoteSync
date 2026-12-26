@@ -311,21 +311,25 @@ export class Engine {
   // Adds tags to several notes. Those that are read only stay as they are.
   addTags(ids, tags) {
     return this.updateEach(ids.map(id => this.get(id)).filter(note => note && !getField(note, 'readOnly')).map(note => {
-      const before = getField(note, 'tags') ?? []
-      const has = new Set(before.map(tag => tag.toLowerCase()))
-      return [note.id, { tags: [...before, ...tags.filter(tag => !has.has(tag.toLowerCase()))] }]
+      // The first way it is written counts
+      const all = Map.groupBy([...getField(note, 'tags') ?? [], ...tags], tag => tag.toLowerCase())
+      return [note.id, { tags: [...all.values()].map(([tag]) => tag) }]
     }))
   }
 
   // Moves rows to another note of the same type. rows: { id, order } each; without an order they go to the end. Resolves
-  // to the same for the way back.
+  // to the same for the way back, without those that could not be moved: a list may be changed, in the bin or gone by now.
   async moveRows(rows, noteId) {
+    const target = this.get(noteId)
+    if (!target || isGone(target) || getField(target, 'trashed') || getField(target, 'readOnly') || getField(target, 'type') === 'text') {
+      return []
+    }
     const { space } = this.state.entries[noteId]
     let last = this.records('item').filter(item => getField(item, 'note') === noteId).map(item => getField(item, 'order') ?? '').sort().at(-1) ?? ''
     const [changed, back] = [[], []]
     for (const { id, order } of rows) {
       const entry = this.state.entries[id]
-      if (!entry || isGone(entry.record)) {
+      if (!entry || isGone(entry.record) || getField(this.get(getField(entry.record, 'note')) ?? { f: {} }, 'readOnly')) {
         continue
       }
       last = order === undefined ? orderBetween(last, null) : last

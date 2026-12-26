@@ -117,6 +117,7 @@ fun ListScreen(
         if (startSearch) {
             inBin = false
             selected = null
+            askTags = false
             words = ""
             onSearching()
         }

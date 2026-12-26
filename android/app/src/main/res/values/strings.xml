@@ -207,6 +207,8 @@
     <string name="next">Next</string>
     <string name="moved">Moved</string>
     <string name="moved_to">Moved to %1$s</string>
+    <string name="moved_nothing">Nothing was moved</string>
+    <string name="moved_stay">The old list is gone. The rows stay where they are.</string>
     <string name="moved_new">Moved to a new list</string>
     <string name="older_versions">Older versions</string>
     <string name="versions_text">What this note was before it was changed on this phone, or by a sync.</string>

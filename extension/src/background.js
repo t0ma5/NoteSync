@@ -221,7 +221,7 @@ chrome.contextMenus.onClicked.addListener(saveAndShow)
 chrome.commands.onCommand.addListener((command, tab) => {
   if (command === 'panel' && tab) {
     // Without waiting for anything first: the browser only allows it right after the key
-    chrome.sidePanel.open({ windowId: tab.windowId })
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {})
   }
   // Not the pages of the browser itself, such as its settings or a new tab
   if (command === 'save' && /^https?:/.test(tab?.url)) {

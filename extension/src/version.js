@@ -6,7 +6,7 @@ export function isNewer(version, than) {
   return i >= 0 && a[i] > (b[i] ?? 0)
 }
 
-// The version of the extension in the newest release, or null when that can't be told
+// The version of the extension in the newest release, or null when it holds none
 export function versionIn(release) {
-  return (release?.assets ?? []).map(({ name }) => /^NoteSync-extension_(\d+(?:\.\d+)+)\.zip$/.exec(name)?.[1]).find(Boolean) ?? null
+  return (Array.isArray(release?.assets) ? release.assets : []).map(({ name }) => /^NoteSync-extension_(\d+(?:\.\d+)+)\.zip$/.exec(name)?.[1]).find(Boolean) ?? null
 }

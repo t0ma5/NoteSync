@@ -513,13 +513,25 @@ test('rows move to another list and back, also to a shared one', async () => {
     await phone.sync()
     assert.deepEqual([rowsOf(phone, week), rowsOf(phone, target)], [['a!', 'b', 'c'], before])
   }
+  // Lists that can't take or give rows by now
+  const row = idOf(week, 'a')
+  const fresh = await add('New', ['z'])
+  for (const [id, change, target] of [[later, { trashed: 1 }, later], [shared, { readOnly: true }, shared], [week, { readOnly: true }, fresh], [week, {}, 'gone']]) {
+    await pc.update(id, change)
+    assert.deepEqual(await pc.moveRows([row], target), [])
+  }
+  assert.deepEqual(rowsOf(pc, week), ['a!', 'b', 'c'])
 })
 
 test('tags for several notes, and whether a version is newer', async () => {
   const pc = makeDevice(await makeServer())
   const { id } = await pc.addNote('text', { title: 'a', tags: ['Home'] })
   const { id: locked } = await pc.addNote('text', { title: 'b', readOnly: true })
-  await pc.addTags([id, locked, 'gone'], ['home', 'new'])
+  await pc.addTags([id, locked, 'gone'], ['home', 'new', 'New'])
+  // The tags of a shared note are each person's own
+  const shared = await pc.shareNote((await pc.addNote('text', { title: 'c' })).id)
+  await pc.addTags([shared], ['mine'])
+  assert.deepEqual([getField(pc.get(shared), 'tags'), pc.state.entries[shared].record.f.tags], [['mine'], undefined])
   assert.deepEqual([getField(pc.get(id), 'tags'), getField(pc.get(locked), 'tags')], [['Home', 'new'], []])
   const { newer } = JSON.parse(readFileSync(new URL('./shared/vectors.json', import.meta.url), 'utf8'))
   for (const [version, than, expected] of newer) {

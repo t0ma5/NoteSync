@@ -301,10 +301,21 @@ fun NoteScreen(notes: Notes, note: Record, isNew: Boolean, scope: CoroutineScope
             val back = notes.moveRows(moved.map { it to null }, list)
             val name = target?.text("title").orEmpty()
             val text = if (target == null) resources.getString(R.string.moved_new) else if (name.isEmpty()) resources.getString(R.string.moved) else resources.getString(R.string.moved_to, name)
-            messages.show(text) {
-                notes.moveRows(back, id)
+            if (back.isEmpty()) {
+                // A sync changed or removed them meanwhile
                 if (target == null) {
                     notes.deleteIfEmpty(list)
+                }
+                messages.show(resources.getString(R.string.moved_nothing))
+            } else {
+                messages.show(text) {
+                    // Without a title and without rows it went to the bin when it was closed, or away for good
+                    notes.update(id, "trashed" to 0)
+                    if (notes.moveRows(back, id).isEmpty()) {
+                        messages.show(resources.getString(R.string.moved_stay))
+                    } else if (target == null) {
+                        notes.deleteIfEmpty(list)
+                    }
                 }
             }
         }

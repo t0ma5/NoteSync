@@ -53,6 +53,7 @@ import notesync.app.data.SyncStatus
 import notesync.app.data.TEXT
 import notesync.app.data.prepareImage
 import notesync.app.data.with
+import notesync.app.ui.AboutBox
 import notesync.app.ui.Messages
 import notesync.app.ui.NotesScreens
 import notesync.app.ui.NotesTheme
@@ -510,6 +511,49 @@ class ScreensTest {
         rule.onNodeWithText("CHECK FOR UPDATES").assertIsDisplayed()
         picture("about")
         rule.onNodeWithText("CLOSE").performClick()
+    }
+
+    // Closed without a title and without rows, a list goes away
+    @Test
+    fun `rows come back to a list that was closed empty`() {
+        fun rows() = rule.runOnIdle { notes.records("item").filter { it.text("text") == "Only one" }.map { notes.get(it.text("note"))?.number("trashed") } }
+        val source = rule.runOnIdle {
+            notes.update(notes.addNote(CHECKLIST, null), "title" to "Later")
+            notes.addNote(CHECKLIST, null).also { notes.addRows(it, "Only one") }
+        }
+        rule.onNodeWithText("Only one").performClick()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Move rows").performClick()
+        rule.onAllNodesWithText("Only one").onLast().performClick()
+        rule.onNodeWithText("NEXT").performClick()
+        rule.onNodeWithText("Later").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.waitForIdle()
+        assertEquals(null, notes.get(source))
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitForIdle()
+        // It was never sent, so it is gone for good. The row must not go with it.
+        assertEquals(listOf<Long?>(0L), rows())
+        rule.onNodeWithText("The old list is gone. The rows stay where they are.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `asking for updates`() {
+        var answer: String? = null
+        rule.runOnUiThread {
+            rule.activity.setContent {
+                NotesTheme(false) { AboutBox(Messages(rememberCoroutineScope(), remember { SnackbarHostState() }, ""), {}) { answer } }
+            }
+        }
+        rule.onNodeWithText("CHECK FOR UPDATES").performClick()
+        rule.onNodeWithText("GitHub can’t be reached, or has no answer now.").assertIsDisplayed()
+        answer = "0.0.9"
+        rule.onNodeWithText("CHECK FOR UPDATES").performClick()
+        rule.onNodeWithText("This is the newest version.").assertIsDisplayed()
+        answer = "99.0"
+        rule.onNodeWithText("CHECK FOR UPDATES").performClick()
+        rule.onNodeWithText("DOWNLOAD").assertIsDisplayed()
+        picture("about-update")
     }
 
     @Test

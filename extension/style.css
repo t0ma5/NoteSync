@@ -113,7 +113,8 @@ header {
 .note .actions { margin-top: 10px; justify-content: flex-start; }
 .untitled { color: var(--muted); }
 #selection { gap: 8px; padding-inline: 8px 20px; }
-#selection .caps { flex: 1; min-width: 0; }
+#selected { flex: 1; min-width: 0; }
+#selected-actions { display: flex; gap: 8px; }
 .note input.pick { flex: none; align-self: center; margin: 0; }
 mark { background: color-mix(in srgb, var(--text) 24%, transparent); color: var(--text); }
 .hits { margin: 4px 0 0; padding: 0; color: var(--muted); font-size: 12px; list-style: none; }

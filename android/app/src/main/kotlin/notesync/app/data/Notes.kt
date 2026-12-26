@@ -293,20 +293,27 @@ class Notes(stored: List<Entry>, internal val clock: Clock, private val storage:
     // Adds tags to several notes. Those that are read only stay as they are.
     fun addTags(ids: List<String>, tags: List<String>) = updateEach(
         ids.mapNotNull(::get).filter { !it.flag("readOnly") }.map { note ->
-            val before = note.list("tags")
-            note.id to mapOf("tags" to before + tags.filter { tag -> before.none { it.equals(tag, ignoreCase = true) } })
+            // The first way it is written counts
+            note.id to mapOf("tags" to (note.list("tags") + tags).distinctBy { it.lowercase() })
         }
     )
 
     // Moves rows to another note of the same type. rows: their ids, each with its order there; null = at the end. Returns
-    // the same for the way back.
+    // the same for the way back, without those that could not be moved: a list may be changed, in the bin or gone by now.
     fun moveRows(rows: List<Pair<String, String?>>, noteId: String): List<Pair<String, String?>> {
+        val target = get(noteId)
+        if (target == null || target.number("trashed") != 0L || target.flag("readOnly") || target.text("type") == TEXT) {
+            return emptyList()
+        }
         val space = entries[noteId]?.space
         var last = rows(noteId).lastOrNull()?.text("order").orEmpty()
         val moved = mutableListOf<Entry>()
         val back = mutableListOf<Pair<String, String?>>()
         for ((id, order) in rows) {
             val entry = entries[id]?.takeIf { !it.record.isGone } ?: continue
+            if (get(entry.record.text("note"))?.flag("readOnly") == true) {
+                continue
+            }
             if (order == null) {
                 last = orderBetween(last, null)
             }

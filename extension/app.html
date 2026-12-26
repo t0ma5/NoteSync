@@ -17,7 +17,11 @@
     <button id="new" class="icon" type="button" aria-label="New note" title="New note"></button>
     <button id="menu" class="icon" type="button" aria-label="Menu"></button>
   </header>
-  <header id="selection" hidden></header>
+  <header id="selection" hidden>
+    <button id="stop-selecting" class="icon" type="button" aria-label="Stop selecting" title="Stop selecting"></button>
+    <span id="selected" class="caps" role="status"></span>
+    <div id="selected-actions"></div>
+  </header>
   <nav id="chips" aria-label="Filter notes"></nav>
   <section id="reminders" aria-label="Reminders"></section>
   <main id="list"></main>

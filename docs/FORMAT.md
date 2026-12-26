@@ -39,6 +39,8 @@ Unknown fields and kinds are kept and sent on unchanged, so an older app can't d
 | any | `gone` (`true` = deleted for good; every other field is dropped) |
 
 `order` is a text key compared by character code, ties by `id`. Moving a row changes only that row.
+A row moves to another note of the same vault with a new `note` and `order`. Into or out of a shared note it is a new row
+there, and the old one is `gone`: what another device changed in it before it heard of that is lost.
 
 ## Shared notes
 
