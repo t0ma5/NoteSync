@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.net.Uri
-import android.os.Looper
 import android.os.SystemClock
 import android.view.inspector.WindowInspector
 import androidx.activity.compose.setContent
@@ -64,7 +63,6 @@ import notesync.app.ui.Messages
 import notesync.app.ui.NotesScreens
 import notesync.app.ui.NotesTheme
 import notesync.app.ui.SettingsPage
-import notesync.app.ui.SyncBox
 import notesync.app.ui.formatTime
 import notesync.app.widget.TapActivity
 import org.junit.Assert.assertEquals
