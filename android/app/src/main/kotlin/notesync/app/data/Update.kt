@@ -7,13 +7,14 @@ import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 const val PROJECT = "https://github.com/t0ma5/NoteSync"
 private const val NEWEST = "https://api.github.com/repos/t0ma5/NoteSync/releases/latest"
 private const val WAIT = 15_000
-private val TAG_NAME = Regex("""v(\d+(?:\.\d+)+)""")
+private val FILE_NAME = Regex("""NoteSync_(\d+(?:\.\d+)+)\.apk""")
 
 fun isNewer(version: String, than: String): Boolean {
     val (a, b) = listOf(version, than).map { text -> text.split('.').map { it.toIntOrNull() ?: 0 } }
@@ -21,10 +22,16 @@ fun isNewer(version: String, than: String): Boolean {
     return a[i] > b.getOrElse(i) { 0 }
 }
 
-// The version of the app in the newest release, or null when that can't be told
+// The version of the app in the newest release. Empty: there is no file for Android in it. Null: that can't be told.
+// Not from the tag: the extension in the same release has a number of its own.
 fun versionIn(release: String): String? = try {
-    val name = ((Json.parseToJsonElement(release) as? JsonObject)?.get("tag_name") as? JsonPrimitive)?.content
-    name?.let(TAG_NAME::matchEntire)?.groupValues?.get(1)
+    val files = (Json.parseToJsonElement(release) as? JsonObject)?.get("assets") as? JsonArray
+    files?.let { list ->
+        list.firstNotNullOfOrNull { file ->
+            val name = ((file as? JsonObject)?.get("name") as? JsonPrimitive)?.content
+            name?.let(FILE_NAME::matchEntire)?.groupValues?.get(1)
+        }.orEmpty()
+    }
 } catch (_: IllegalArgumentException) {
     null
 }

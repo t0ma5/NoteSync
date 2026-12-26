@@ -443,6 +443,7 @@ try {
     last.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })); await wait(300)
     const after = ${names}; return [after.at(-2) === before.at(-1), after.at(-1) === before.at(-2), document.activeElement.textContent === before.at(-1)]`), [true, true, true])
   await several.run(`window.fetch = async () => new Response(JSON.stringify({ assets: [{ name: 'NoteSync-extension_99.0.0.zip' }] })); await setting('Check for updates'); await until(() => button('Download')); $('#settings .content').scrollTo(0, 9999)`)
+  assert.deepEqual(await several.run("return [$('.setting-state').textContent.startsWith('Version 99.0.0 is out. '), Boolean($('svg', button('Source code on GitHub'))), Boolean(button('License'))]"), [true, true, true])
   await several.picture('about')
   assert.deepEqual(await several.run(`const on = name => button(name).ariaChecked; const before = [on('Light theme'), on('Weekly backup')]
     button('Light theme').click(); const theme = [document.documentElement.dataset.theme, localStorage.getItem('theme')]; $('#settings .content').scrollTo(0, 0); window.scrollTo(0, 0)

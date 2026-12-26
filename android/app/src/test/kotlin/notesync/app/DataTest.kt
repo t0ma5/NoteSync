@@ -650,8 +650,10 @@ class DataTest {
         notes.update(locked, "readOnly" to true)
         notes.addTags(listOf(open, locked, "gone"), listOf("home", "new", "New"))
         assertEquals(listOf("Home", "new") to listOf("Home"), notes.get(open)!!.list("tags") to notes.get(locked)!!.list("tags"))
-        assertEquals("0.1.60", versionIn("""{"tag_name":"v0.1.60"}"""))
-        assertEquals(listOf(null, null, null), listOf("""{"message":"no"}""", "oops{", """{"tag_name":"x"}""").map(::versionIn))
+        // The number of the file counts, not the one of the tag
+        assertEquals("0.1.60", versionIn("""{"tag_name":"v9.9","assets":[{"name":"NoteSync-extension_0.10.0.zip"},{"name":"NoteSync_0.1.60.apk"}]}"""))
+        assertEquals("", versionIn("""{"tag_name":"v9.9","assets":[{"name":"NoteSync-extension_0.10.0.zip"}]}"""))
+        assertEquals(listOf(null, null, null), listOf("""{"message":"no"}""", "oops{", """{"tag_name":"v0.1.60"}""").map(::versionIn))
     }
 
     @Test

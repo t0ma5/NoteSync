@@ -209,7 +209,7 @@ class ScreensTest {
         openSetting("Light theme")
         rule.onNodeWithText("Light theme").assertIsOff()
         picture("settings")
-        rule.onNodeWithText("Source code").performScrollTo()
+        rule.onNodeWithText("License").performScrollTo()
         picture("settings-end")
     }
 
@@ -592,7 +592,10 @@ class ScreensTest {
         rule.onNodeWithText("GitHub can’t be reached, or has no answer now.").assertIsDisplayed()
         answer = "0.0.9"
         rule.onNodeWithText("Check for updates").performScrollTo().performClick()
-        rule.onNodeWithText("This is the newest version.").assertIsDisplayed()
+        rule.onNodeWithText("This is the latest version.").assertIsDisplayed()
+        answer = ""
+        rule.onNodeWithText("Check for updates").performScrollTo().performClick()
+        rule.onNodeWithText("The latest release has no version for this app.").assertIsDisplayed()
         answer = "99.0"
         rule.onNodeWithText("Check for updates").performScrollTo().performClick()
         rule.onNodeWithText("Download").assertIsDisplayed()

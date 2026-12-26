@@ -4,6 +4,7 @@ package notesync.app.ui
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -124,8 +127,13 @@ private fun Updates(messages: Messages, newest: suspend () -> String?) {
                 scope.launch {
                     val found = newest()
                     isAsking = false
-                    isOut = found != null && isNewer(found, version)
-                    state = if (found == null) resources.getString(R.string.update_failed) else if (isOut) resources.getString(R.string.update_out, found) else resources.getString(R.string.update_none)
+                    isOut = !found.isNullOrEmpty() && isNewer(found, version)
+                    state = when {
+                        found == null -> resources.getString(R.string.update_failed)
+                        found.isEmpty() -> resources.getString(R.string.update_missing)
+                        isOut -> resources.getString(R.string.update_out, found)
+                        else -> resources.getString(R.string.update_none)
+                    }
                 }
             }
         }
@@ -136,7 +144,8 @@ private fun Updates(messages: Messages, newest: suspend () -> String?) {
             MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall,
         )
     }
-    Press(stringResource(R.string.source_code), stringResource(R.string.about_text)) { open(PROJECT) }
+    Press(stringResource(R.string.source_code), PROJECT.removePrefix("https://"), R.drawable.ic_github) { open(PROJECT) }
+    Press(stringResource(R.string.license), stringResource(R.string.license_note)) { open("$PROJECT/blob/main/LICENSE") }
 }
 
 @Composable
@@ -157,11 +166,15 @@ private fun Names(name: String, note: String?, modifier: Modifier = Modifier) = 
 
 // Does something at once
 @Composable
-private fun Press(name: String, note: String, onClick: () -> Unit) = Box(
+private fun Press(name: String, note: String, @DrawableRes icon: Int? = null, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = SidePadding, vertical = 10.dp),
-    Alignment.CenterStart,
+    Arrangement.spacedBy(16.dp),
+    Alignment.CenterVertically,
 ) {
-    Names(name, note)
+    Names(name, note, Modifier.weight(1f))
+    if (icon != null) {
+        Icon(painterResource(icon), null, Modifier.size(24.dp), MaterialTheme.colorScheme.onSurface)
+    }
 }
 
 @Composable
