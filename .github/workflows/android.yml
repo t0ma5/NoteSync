@@ -11,12 +11,18 @@ on:
       - "tools/cross-check.mjs"
       - ".github/workflows/android.yml"
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish it as a release, with the text of docs/RELEASE.md (from another branch than main: only a draft)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.ref }}
+  # A push must not stop a release that is on its way
+  group: android-${{ github.ref }}-${{ inputs.release }}
   cancel-in-progress: true
 
 defaults:
@@ -92,6 +98,18 @@ jobs:
       - name: Name the APK
         if: env.KEYSTORE_BASE64 != ''
         run: mkdir dist && cp app/build/outputs/apk/release/app-release.apk "dist/NoteSync_0.1.${GITHUB_RUN_NUMBER}.apk"
+      - name: Check the APK
+        if: env.KEYSTORE_BASE64 != ''
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          # Signed with the usual key, or phones refuse it as an update
+          "$tools/apksigner" verify --print-certs dist/*.apk | grep -q "SHA-256 digest: ec4bf8316be22ed88d2308fa4707e6744dc35456131c05f72500571394f2573f"
+          # Works without Google Play services
+          mkdir content && unzip -q dist/*.apk "classes*.dex" -d content
+          if grep -rqa "com/google/android/gms" content; then
+            echo "::error::Something of Google Play services is in the app"
+            exit 1
+          fi
       - name: Upload the APK
         if: env.KEYSTORE_BASE64 != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -99,3 +117,48 @@ jobs:
           name: NoteSync_0.1.${{ github.run_number }}
           path: android/dist/*.apk
           if-no-files-found: error
+
+  # Only when started by hand with "release"
+  release:
+    if: inputs.release
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: .
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: NoteSync_0.1.${{ github.run_number }}
+          path: files
+      - name: Check the text and the version of the extension
+        run: |
+          last=$(gh release view --json tagName -q .tagName)
+          git fetch -q --depth=1 origin "refs/tags/$last:refs/tags/$last"
+          if grep -q TODO docs/RELEASE.md || git diff --quiet "$last" HEAD -- docs/RELEASE.md; then
+            echo "::error::docs/RELEASE.md still needs the text for this release"
+            exit 1
+          fi
+          before=$(git show "$last:extension/manifest.json" | jq -r .version)
+          now=$(jq -r .version extension/manifest.json)
+          if [ "$before" = "$now" ] && ! git diff --quiet "$last" HEAD -- extension; then
+            echo "::error::The extension has changed since $last, but its version is still $now"
+            exit 1
+          fi
+          echo "EXTENSION=$now" >> "$GITHUB_ENV"
+          echo "VERSION=0.1.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+      - name: Publish
+        env:
+          KIND: ${{ github.ref == 'refs/heads/main' && '--latest' || '--draft' }}
+        run: |
+          zip="files/NoteSync-extension_$EXTENSION.zip"
+          git archive --format=zip -o "$zip" HEAD:extension
+          zip -q "$zip" LICENSE
+          sed "s/VERSION/$VERSION/g; s/EXTENSION/$EXTENSION/g" docs/RELEASE.md > text.md
+          gh release create "v$VERSION" files/* --target "$GITHUB_SHA" --title "NoteSync $VERSION" --notes-file text.md "$KIND"

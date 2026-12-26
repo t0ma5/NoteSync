@@ -39,6 +39,15 @@ Download `NoteSync_<version>.apk` from the [newest release](https://github.com/t
 the phone. It needs Android 8 or later, and works without Google Play services. A newer version installs over the old one
 and keeps the notes. Every build in between is under Actions → Android (needs a login).
 
+## Publish a release
+
+1. Write what is new into `docs/RELEASE.md`. `VERSION` and `EXTENSION` are filled in by GitHub. Raise the version in
+   `extension/manifest.json` if the extension has changed.
+2. `gh workflow run android.yml --ref main -f release=true`, or Actions → Android → Run workflow, with the box ticked.
+
+GitHub runs all tests, builds and signs the app, packs the extension and publishes both. If a test fails or the text is
+missing, nothing is published. From another branch it only makes a draft.
+
 ## How the server works
 
 ```
