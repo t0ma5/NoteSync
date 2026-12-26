@@ -172,6 +172,8 @@ mark { background: color-mix(in srgb, var(--text) 24%, transparent); color: var(
 
 :is(#editor, #settings)[open] { display: flex; flex-direction: column; }
 :is(#editor, #settings)::backdrop { display: none; }
+/* Only one of them scrolls */
+body:has(> :is(#editor, #settings)[open]) { overflow: hidden; }
 .bar { display: flex; align-items: center; gap: 4px; width: 100%; max-width: 720px; height: var(--header); margin: 0 auto; padding: 0 8px; flex: none; }
 .bar .space { flex: 1; }
 .bar .text-button { border: 0; padding: 8px; color: var(--muted); }
