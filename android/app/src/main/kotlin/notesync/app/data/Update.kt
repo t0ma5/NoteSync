@@ -11,10 +11,11 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-const val PROJECT = "https://github.com/t0ma5/NoteSync"
-private const val NEWEST = "https://api.github.com/repos/t0ma5/NoteSync/releases/latest"
+const val PROJECT = "https://github.com/t0ma5/Notes"
+private const val NEWEST = "https://api.github.com/repos/t0ma5/Notes/releases/latest"
 private const val WAIT = 15_000
-private val FILE_NAME = Regex("""NoteSync_(\d+(?:\.\d+)+)\.apk""")
+// The app was called NoteSync up to 0.1.65
+private val FILE_NAME = Regex("""(?:Notes|NoteSync)_(\d+(?:\.\d+)+)\.apk""")
 
 fun isNewer(version: String, than: String): Boolean {
     val (a, b) = listOf(version, than).map { text -> text.split('.').map { it.toIntOrNull() ?: 0 } }
@@ -44,7 +45,7 @@ suspend fun newestVersion(): String? = withContext(Dispatchers.IO) {
             connection.readTimeout = WAIT
             connection.useCaches = false
             // Otherwise it would name the phone
-            connection.setRequestProperty("User-Agent", "NoteSync")
+            connection.setRequestProperty("User-Agent", "Notes")
             if (connection.responseCode == 200) versionIn(connection.inputStream.use { it.readBytes() }.decodeToString()) else null
         } finally {
             connection.disconnect()

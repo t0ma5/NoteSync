@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "NoteSync",
+  "name": "Notes",
   "description": "Your notes and checklists, one click away.",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "minimum_chrome_version": "125",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuqottl/+kL6IZseSjvzIbEoAG8NtO47SQYyHmB4cqBQzIvxjbV858jdKtljRSJEtoh0zMuX6rsT+LpgtSLrr5Hhgj6UYqoS4am9mZTIPoYxuDN7FGGNAtj1SzJ5v7XOq6OsBx6AbG1FHRV8El32M8q5DAEq0VCHbEVrui9xxtmPqwK8L44w5osU7t+sjplVsmG5LjMnQzcD0FoX8d2WK6excVuIDjSZIPkBnFV/333x/TsvGvCor/HoKO6zJP9aGAkCy7UZIPDNTxaFCuI6qVQ30ITxcXbewg4WJrb2M1V21ajoSkLD+6RG2TdZJKdNKWMhKbDpEanuwPxqJ1SzvpwIDAQAB",
   "permissions": ["unlimitedStorage", "contextMenus", "activeTab", "scripting", "downloads", "sidePanel"],
@@ -14,6 +14,6 @@
     "save": { "suggested_key": { "default": "Alt+S", "mac": "MacCtrl+Shift+S" }, "description": "Save the marked text, or else the page" },
     "panel": { "suggested_key": { "default": "Alt+B", "mac": "MacCtrl+Shift+B" }, "description": "Show the notes beside the page" }
   },
-  "action": { "default_title": "NoteSync", "default_popup": "app.html?popup" },
+  "action": { "default_title": "Notes", "default_popup": "app.html?popup" },
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
 }

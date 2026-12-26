@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">NoteSync</string>
+    <string name="app_name">Notes</string>
 
     <string name="notes">Notes</string>
     <string name="bin">Bin</string>
@@ -27,7 +27,7 @@
     <string name="save_backup">Save backup</string>
     <string name="export_markdown">Export as Markdown</string>
     <string name="exported">Saved as Markdown files. They are not encrypted.</string>
-    <string name="text_saved">Saved to NoteSync</string>
+    <string name="text_saved">Saved to Notes</string>
     <string name="sync">Sync</string>
     <string name="light_theme">Light theme</string>
     <string name="empty_bin">Empty bin</string>
@@ -190,7 +190,7 @@
     <string name="lock_impossible">Set a screen lock on this phone first</string>
     <string name="locked">Locked</string>
     <string name="unlock">Unlock</string>
-    <string name="unlock_title">Unlock NoteSync</string>
+    <string name="unlock_title">Unlock Notes</string>
 
     <string name="make_checklist">Make it a checklist</string>
     <string name="make_note">Make it a note</string>
@@ -219,7 +219,7 @@
     <string name="open_image">Open image</string>
     <string name="loading">Loading</string>
     <string name="save">Save</string>
-    <string name="image_saved">Saved in Download, in “NoteSync”</string>
+    <string name="image_saved">Saved in Download, in “Notes”</string>
     <string name="image_failed">An image can’t be read</string>
     <string name="images_loading">Some images are still loading. Try again in a moment.</string>
     <string name="remove_image">Remove this image?</string>
@@ -251,7 +251,7 @@
     <string name="sync_none">Not connected. The notes are only on this phone.</string>
     <string name="people_note">Who else may sync on your server</string>
     <string name="app_lock_note">Asks for your fingerprint, face or PIN after a minute in the background. Widgets still show their note.</string>
-    <string name="weekly_note">Once a week in Download, in “NoteSync”</string>
+    <string name="weekly_note">Once a week in Download, in “Notes”</string>
     <string name="save_note">One file, encrypted with your pairing code</string>
     <string name="save_note_plain">One file. Not encrypted: that needs the pairing code of sync.</string>
     <string name="import_note">A backup, or Markdown files</string>

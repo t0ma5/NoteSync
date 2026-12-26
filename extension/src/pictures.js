@@ -73,7 +73,7 @@ function openImage(engine, image, url, readOnly) {
           engine.onChange()
         }
       }, 'danger'),
-      button('Save', () => h('a', { href: url, download: `notesync-${image.id.slice(0, 6)}.${ending}` }).click()),
+      button('Save', () => h('a', { href: url, download: `notes-${image.id.slice(0, 6)}.${ending}` }).click()),
       button('Close', () => viewer.close(), 'primary')))
   viewer.showModal()
 }

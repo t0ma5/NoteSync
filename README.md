@@ -1,4 +1,4 @@
-# NoteSync
+# Notes
 
 Notes and checklists that sync, encrypted, between an Android app and a browser extension.
 
@@ -25,7 +25,7 @@ the free plan (see [Deploy the server](#deploy-the-server)), or a pairing code f
 
 For Brave, Chrome and other browsers built on Chromium 125 or later.
 
-1. Download `NoteSync-extension_<version>.zip` from the [newest release](https://github.com/t0ma5/NoteSync/releases/latest)
+1. Download `Notes-extension_<version>.zip` from the [newest release](https://github.com/t0ma5/Notes/releases/latest)
    and unpack it into a folder that stays where it is.
 2. `brave://extensions` or `chrome://extensions` → Developer mode → Load unpacked → that folder.
 
@@ -35,7 +35,7 @@ browser until sync is set up, so that deletes them. Save a backup first. With th
 
 ## Install the Android app
 
-Download `NoteSync_<version>.apk` from the [newest release](https://github.com/t0ma5/NoteSync/releases/latest) and open it on
+Download `Notes_<version>.apk` from the [newest release](https://github.com/t0ma5/Notes/releases/latest) and open it on
 the phone. It needs Android 8 or later, and works without Google Play services. A newer version installs over the old one
 and keeps the notes. Every build in between is under Actions → Android (needs a login).
 
@@ -108,11 +108,11 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
   above the text, are encrypted like notes, and are kept on every device.
 - **Backups** are encrypted with the pairing code: Import opens them on a device with the same code, and otherwise asks
   for it. Without that code nobody can open them. Before sync is set up there is no code, and backups are not encrypted.
-- **Saving from the web:** in the browser, right-click a marked text, a link, an image or a page → Save to NoteSync.
+- **Saving from the web:** in the browser, right-click a marked text, a link, an image or a page → Save to Notes.
   Everything from one page goes into one note, with its address and the tag `saved`, so the filter shows all of it. In
-  Android, share text, a link or an image from any app to NoteSync and choose a note, or a new one. Nothing is read from
+  Android, share text, a link or an image from any app to Notes and choose a note, or a new one. Nothing is read from
   a page before you choose Save there or press the keys for it. Marked text keeps its links, headings and lists. On the phone, marked text can also
-  be saved from the menu that Android shows for it → NoteSync.
+  be saved from the menu that Android shows for it → Notes.
 - **Beside the page** (browser): menu → Open beside the page, or Alt+B. The toolbar window closes with every click outside of
   it; the notes in the side panel stay.
 - **Keys** (browser): Alt+N opens the notes on any page, Alt+B shows them beside it, and Alt+S saves the marked text, or the
@@ -148,7 +148,7 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
   only found in a zip. A note that is here already is not added again.
 - **Updates:** Settings → Check for updates asks GitHub for the newest release, only when it is pressed. Nothing is
   installed by itself.
-- **Weekly backup:** a file in the folder for downloads, under `NoteSync`. It can be turned off in Settings. It runs
+- **Weekly backup:** a file in the folder for downloads, under `Notes`. It can be turned off in Settings. It runs
   when the notes are opened, and needs Android 10 or later on the phone. Older files are not deleted.
 
 ## Android widget
@@ -159,7 +159,7 @@ list the square ticks a row; a tap on the text or the title opens the note. Long
 
 ## Licence
 
-Copyright (C) 2026 t0ma5. NoteSync is free software under the [GNU Affero General Public License, version 3](LICENSE): you
+Copyright (C) 2026 t0ma5. Notes is free software under the [GNU Affero General Public License, version 3](LICENSE): you
 may use, change and share it. What you publish of it has to stay under the same licence, with its source code, and whoever
 runs a changed server for others has to offer them its code too. It comes without any warranty.
 

@@ -191,8 +191,8 @@ class DataTest {
         assertFalse(Record("0123456789abcdefghij", "note", mapOf("gone" to Field(JsonPrimitive("true"), stamp))).isGone)
         // An image is saved under an ending this app knows, whatever its record says
         fun image(type: String) = Record("abcdefghij0123456789", "image", mapOf("type" to Field(JsonPrimitive(type), stamp)))
-        assertEquals("notesync-abcdef.png" to "image/png", savedAs(image("image/png")))
-        assertEquals("notesync-abcdef.bin" to "application/octet-stream", savedAs(image("application/vnd.android.package-archive")))
+        assertEquals("notes-abcdef.png" to "image/png", savedAs(image("image/png")))
+        assertEquals("notes-abcdef.bin" to "application/octet-stream", savedAs(image("application/vnd.android.package-archive")))
         // A backup is checked like what the server sends
         fun backup(f: String) = """{"format":"notesync","version":1,"encrypted":false}""" + "\n" +
             Base64.getEncoder().encodeToString("""[{"id":"0123456789abcdefghij","kind":"note","f":$f}]""".toByteArray()) + "\n"
@@ -651,8 +651,10 @@ class DataTest {
         notes.addTags(listOf(open, locked, "gone"), listOf("home", "new", "New"))
         assertEquals(listOf("Home", "new") to listOf("Home"), notes.get(open)!!.list("tags") to notes.get(locked)!!.list("tags"))
         // The number of the file counts, not the one of the tag
-        assertEquals("0.1.60", versionIn("""{"tag_name":"v9.9","assets":[{"name":"NoteSync-extension_0.10.0.zip"},{"name":"NoteSync_0.1.60.apk"}]}"""))
-        assertEquals("", versionIn("""{"tag_name":"v9.9","assets":[{"name":"NoteSync-extension_0.10.0.zip"}]}"""))
+        assertEquals("0.1.60", versionIn("""{"tag_name":"v9.9","assets":[{"name":"Notes-extension_0.10.0.zip"},{"name":"Notes_0.1.60.apk"}]}"""))
+        // From before the app got its new name
+        assertEquals("0.1.60", versionIn("""{"assets":[{"name":"NoteSync-extension_0.10.0.zip"},{"name":"NoteSync_0.1.60.apk"}]}"""))
+        assertEquals("", versionIn("""{"tag_name":"v9.9","assets":[{"name":"Notes-extension_0.10.0.zip"}]}"""))
         assertEquals(listOf(null, null, null), listOf("""{"message":"no"}""", "oops{", """{"tag_name":"v0.1.60"}""").map(::versionIn))
     }
 

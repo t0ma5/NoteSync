@@ -142,10 +142,10 @@ const link = code => inTurn(async () => {
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     for (const [id, title, contexts] of [
-      ['selection', 'Save text to NoteSync', ['selection']],
-      ['link', 'Save link to NoteSync', ['link']],
-      ['image', 'Save image to NoteSync', ['image']],
-      ['page', 'Save page to NoteSync', ['page']]
+      ['selection', 'Save text to Notes', ['selection']],
+      ['link', 'Save link to Notes', ['link']],
+      ['image', 'Save image to Notes', ['image']],
+      ['page', 'Save page to Notes', ['page']]
     ]) {
       chrome.contextMenus.create({ id, title, contexts })
     }

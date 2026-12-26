@@ -18,14 +18,14 @@ val canSaveToDownloads = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
 const val BACKUP_TYPE = "application/octet-stream"
 
-// Into Download/NoteSync, where it stays when the app is removed. Returns whether it worked.
+// Into Download/Notes, where it stays when the app is removed. Returns whether it worked.
 @RequiresApi(Build.VERSION_CODES.Q)
 fun saveToDownloads(context: Context, name: String, type: String, write: (OutputStream) -> Unit): Boolean {
     val files = context.contentResolver
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, name)
         put(MediaStore.MediaColumns.MIME_TYPE, type)
-        put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/NoteSync")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Notes")
         put(MediaStore.MediaColumns.IS_PENDING, 1)
     }
     return try {

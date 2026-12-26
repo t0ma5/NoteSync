@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "NoteSync"
+rootProject.name = "Notes"
 include(":app")

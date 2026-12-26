@@ -6,7 +6,7 @@ import android.os.Bundle
 import android.widget.Toast
 import kotlinx.coroutines.launch
 
-// "NoteSync" in the menu that Android shows for marked text in any app. Saves it as a new note without leaving that app.
+// "Notes" in the menu that Android shows for marked text in any app. Saves it as a new note without leaving that app.
 class SaveActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

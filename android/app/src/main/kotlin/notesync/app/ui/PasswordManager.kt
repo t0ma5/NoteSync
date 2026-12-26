@@ -14,7 +14,7 @@ enum class Saved { YES, NO, IMPOSSIBLE }
 
 // Android shows its own window for this, with whichever password manager is set up
 suspend fun Activity.savePairingCode(code: String): Saved = try {
-    CredentialManager.create(this).createCredential(this, CreatePasswordRequest("NoteSync", code))
+    CredentialManager.create(this).createCredential(this, CreatePasswordRequest("Notes", code))
     Saved.YES
 } catch (_: CreateCredentialCancellationException) {
     Saved.NO

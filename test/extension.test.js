@@ -538,6 +538,8 @@ test('tags for several notes, and whether a version is newer', async () => {
   for (const [version, than, expected] of newer) {
     assert.equal(isNewer(version, than), expected, `${version} ${than}`)
   }
+  assert.equal(versionIn({ assets: [{ name: 'Notes_0.1.60.apk' }, { name: 'Notes-extension_0.8.0.zip' }] }), '0.8.0')
+  // From before the app got its new name
   assert.equal(versionIn({ assets: [{ name: 'NoteSync_0.1.60.apk' }, { name: 'NoteSync-extension_0.8.0.zip' }] }), '0.8.0')
   assert.deepEqual([versionIn({}), versionIn(null)], [null, null])
 })

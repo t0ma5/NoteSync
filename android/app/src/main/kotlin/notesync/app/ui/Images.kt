@@ -123,7 +123,7 @@ suspend fun Context.addImages(notes: Notes, noteId: String?, uris: List<Uri>, me
 // anything, so only the endings that imageEnding knows are used.
 fun savedAs(image: Record): Pair<String, String> {
     val ending = imageEnding(image.text("type"))
-    return "notesync-${image.id.take(6)}.$ending" to if (ending == "bin") "application/octet-stream" else "image/$ending"
+    return "notes-${image.id.take(6)}.$ending" to if (ending == "bin") "application/octet-stream" else "image/$ending"
 }
 
 // Null until its file has arrived. Read again when others arrive.

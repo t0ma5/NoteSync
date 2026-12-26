@@ -145,7 +145,7 @@ async function makePictures(screenshots) {
     const lines = '<u></u>'.repeat(16)
     const browserWindow = `<div class="window"><div class="bar"><i></i><i></i><i></i><b></b><img src="${icon}"></div><div class="page">${lines}</div><img class="popup" src="${popup}"></div>`
     const sync = page(browserWindow + phone(screen(shot('readme-list')), 222), 'body { align-items: center; gap: 32px; height: 540px; }')
-    const home = `<div class="home"><img class="widget" src="${image(shot('readme-widget'))}"><img class="icon" src="${icon}"><span>NoteSync</span></div>`
+    const home = `<div class="home"><img class="widget" src="${image(shot('readme-widget'))}"><img class="icon" src="${icon}"><span>Notes</span></div>`
     const figure = (content, text) => `<figure>${phone(content, 226)}<figcaption>${text}</figcaption></figure>`
     const phones = page(
       figure(screen(shot('readme-checklist')), 'Checklists') + figure(screen(shot('readme-text')), 'Markdown') + figure(home, 'Widget'),

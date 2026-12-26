@@ -446,7 +446,7 @@ try {
   assert.deepEqual(await several.run(`button('Back').click(); await wait(200); const before = ${names}; const last = [...document.querySelectorAll('.note h2 button')].at(-1); last.focus()
     last.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })); await wait(300)
     const after = ${names}; return [after.at(-2) === before.at(-1), after.at(-1) === before.at(-2), document.activeElement.textContent === before.at(-1)]`), [true, true, true])
-  await several.run(`window.fetch = async () => new Response(JSON.stringify({ assets: [{ name: 'NoteSync-extension_99.0.0.zip' }] })); await setting('Check for updates'); await until(() => button('Download')); $('#settings .content').scrollTo(0, 9999)`)
+  await several.run(`window.fetch = async () => new Response(JSON.stringify({ assets: [{ name: 'Notes-extension_99.0.0.zip' }] })); await setting('Check for updates'); await until(() => button('Download')); $('#settings .content').scrollTo(0, 9999)`)
   assert.deepEqual(await several.run("return [$('.setting-state').textContent.startsWith('Version 99.0.0 is out. '), Boolean($('svg', button('Source code on GitHub'))), Boolean(button('License'))]"), [true, true, true])
   await several.picture('about')
   assert.deepEqual(await several.run(`const on = name => button(name).ariaChecked; const before = [on('Light theme'), on('Weekly backup')]

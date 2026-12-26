@@ -164,7 +164,7 @@ export async function showVersions(engine, id, onRestored) {
 
 // Backup, once a week, into the folder for downloads
 
-const fileName = () => `notesync-${new Date().toLocaleDateString('sv')}.notesync`
+const fileName = () => `notes-${new Date().toLocaleDateString('sv')}.notesync`
 
 export async function saveMarkdown(engine) {
   const url = URL.createObjectURL(makeZip(await makeMarkdownFiles(engine)))
@@ -206,7 +206,7 @@ export async function backupIfDue(engine) {
     })
   })
   const url = await backupUrl(engine)
-  const started = downloads.download({ url, filename: `NoteSync/${fileName()}`, conflictAction: 'overwrite', saveAs: false })
+  const started = downloads.download({ url, filename: `Notes/${fileName()}`, conflictAction: 'overwrite', saveAs: false })
   try {
     await started
     if (await done) {

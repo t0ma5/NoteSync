@@ -411,7 +411,7 @@ private fun rememberBackupFiles(notes: Notes, sync: Sync, messages: Messages): B
     }
     val app = context.applicationContext as NotesApp
     // Any type: file managers often don't know what a .notesync is
-    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("notesync-${LocalDate.now()}.notesync") }, { export.launch("notesync-${LocalDate.now()}.zip") }, app.weeklyBackup.takeIf { canSaveToDownloads }) { app.weeklyBackup = it }
+    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("notes-${LocalDate.now()}.notesync") }, { export.launch("notes-${LocalDate.now()}.zip") }, app.weeklyBackup.takeIf { canSaveToDownloads }) { app.weeklyBackup = it }
 }
 
 @Composable

@@ -114,7 +114,7 @@ class NotesApp : Application(), LinkStore {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private suspend fun writeWeekly(backup: Backup, keys: Keys?) {
-        if (withContext(Dispatchers.IO) { saveToDownloads(this@NotesApp, "notesync-${LocalDate.now()}.notesync", BACKUP_TYPE) { out -> out.buffered().use { backup.write(it, keys) } } }) {
+        if (withContext(Dispatchers.IO) { saveToDownloads(this@NotesApp, "notes-${LocalDate.now()}.notesync", BACKUP_TYPE) { out -> out.buffered().use { backup.write(it, keys) } } }) {
             settings.edit().putLong("lastBackup", System.currentTimeMillis()).apply()
         } else {
             // Not again before the next start
