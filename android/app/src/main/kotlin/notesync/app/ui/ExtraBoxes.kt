@@ -3,9 +3,7 @@ package notesync.app.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.compose.foundation.border
@@ -32,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,28 +39,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
-import kotlinx.coroutines.launch
 import notesync.app.Incoming
 import notesync.app.R
 import notesync.app.data.Notes
-import notesync.app.data.PROJECT
 import notesync.app.data.Record
 import notesync.app.data.Version
-import notesync.app.data.isNewer
 import notesync.app.data.linkName
-import notesync.app.data.newestVersion
 
 private const val MORNING = 9
 private const val EVENING = 18
@@ -271,50 +260,6 @@ fun TagsBox(onClose: () -> Unit, onTags: (List<String>) -> Unit) {
 }
 
 fun tagsFrom(text: String): List<String> = text.split(',').map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }.distinct()
-
-@Composable
-fun AboutBox(messages: Messages, onClose: () -> Unit, newest: suspend () -> String? = ::newestVersion) {
-    val context = LocalContext.current
-    val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
-    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
-    var state by remember { mutableStateOf("") }
-    var isAsking by remember { mutableStateOf(false) }
-    var isOut by remember { mutableStateOf(false) }
-    val open = { address: String ->
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, address.toUri()))
-        } catch (_: ActivityNotFoundException) {
-            messages.show(resources.getString(R.string.no_browser, address))
-            onClose()
-        }
-    }
-    val check = {
-        if (!isAsking) {
-            isAsking = true
-            state = resources.getString(R.string.update_asking)
-            scope.launch {
-                val found = newest()
-                isAsking = false
-                isOut = found != null && isNewer(found, version)
-                state = if (found == null) resources.getString(R.string.update_failed) else if (isOut) resources.getString(R.string.update_out, found) else resources.getString(R.string.update_none)
-            }
-        }
-        Unit
-    }
-    ActionBox(
-        "NoteSync $version", stringResource(R.string.about_text), onClose,
-        listOf(
-            Action(stringResource(R.string.source_code)) { open(PROJECT) },
-            if (isOut) Action(stringResource(R.string.download), strong = true) { open("$PROJECT/releases/latest") } else Action(stringResource(R.string.check_updates), onClick = check),
-            Action(stringResource(R.string.close), strong = !isOut, onClick = onClose),
-        ),
-    ) {
-        if (state.isNotEmpty()) {
-            Text(state, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
 
 // Where to put what another app shared. onChoose(null) = into a new note.
 @Composable

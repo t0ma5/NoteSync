@@ -5,7 +5,6 @@ import { makeBackup } from './backup.js'
 import { h, showBox, showMessage } from './dom.js'
 import { getMeta, setMeta } from './storage.js'
 import { backupKey } from './sync.js'
-import { isNewer, versionIn } from './version.js'
 
 const DAY = 86400_000
 const BACKUP_EVERY = 7 * DAY
@@ -131,38 +130,6 @@ export function askMove(rows, names, onMove) {
   h('ul', { className: 'versions picks' }, ...rows.map((row, i) => h('li', {}, h('label', {}, boxes[i], h('span', {}, getField(row, 'text')))))),
   target,
   h('div', { className: 'actions' }, button('Cancel', () => close()), move)))
-}
-
-// About, and whether there is a newer version. Nothing is asked before the button is pressed.
-
-const PROJECT = 'https://github.com/t0ma5/NoteSync'
-const NEWEST = 'https://api.github.com/repos/t0ma5/NoteSync/releases/latest'
-
-export function showAbout(version) {
-  const state = h('p', { role: 'status' })
-  const open = address => window.open(address, '_blank', 'noreferrer')
-  const check = button('Check for updates', async () => {
-    check.disabled = true
-    state.textContent = 'Asking GitHub'
-    // undefined: no answer
-    const newest = await fetch(NEWEST, { credentials: 'omit', signal: AbortSignal.timeout(15_000) })
-      .then(response => response.ok ? response.json().then(versionIn) : undefined).catch(() => undefined)
-    check.disabled = false
-    if (newest && isNewer(newest, version)) {
-      state.textContent = `Version ${newest} is out. Put its files into the same folder, then press reload on the page of the extensions.`
-      const download = button('Download', () => open(`${PROJECT}/releases/latest`), 'primary')
-      check.replaceWith(download)
-      download.focus()
-    } else {
-      state.textContent = newest ? 'This is the newest version.' : newest === null ? 'The newest release has no version of the extension.' : 'GitHub can’t be reached, or has no answer now.'
-      check.focus()
-    }
-  })
-  const close = showBox(
-    h('h2', {}, `NoteSync ${version}`),
-    h('p', {}, 'Free software under the AGPL-3.0, without any warranty.'),
-    state,
-    h('div', { className: 'actions' }, button('Source code', () => open(PROJECT)), check, button('Close', () => close())))
 }
 
 // Older versions

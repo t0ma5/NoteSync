@@ -157,7 +157,7 @@ mark { background: color-mix(in srgb, var(--text) 24%, transparent); color: var(
 
 /* A note, over the whole window */
 
-#editor {
+#editor, #settings {
   inset: 0;
   width: 100%;
   height: 100%;
@@ -170,8 +170,8 @@ mark { background: color-mix(in srgb, var(--text) 24%, transparent); color: var(
   color: var(--text);
 }
 
-#editor[open] { display: flex; flex-direction: column; }
-#editor::backdrop { display: none; }
+:is(#editor, #settings)[open] { display: flex; flex-direction: column; }
+:is(#editor, #settings)::backdrop { display: none; }
 .bar { display: flex; align-items: center; gap: 4px; width: 100%; max-width: 720px; height: var(--header); margin: 0 auto; padding: 0 8px; flex: none; }
 .bar .space { flex: 1; }
 .bar .text-button { border: 0; padding: 8px; color: var(--muted); }
@@ -224,6 +224,25 @@ mark { background: color-mix(in srgb, var(--text) 24%, transparent); color: var(
 .markdown pre code { padding: 0; background: none; }
 .markdown blockquote { padding-inline-start: 14px; border-inline-start: 1px solid var(--muted); color: var(--muted); }
 .markdown hr { border: 0; border-top: 1px solid var(--line); }
+
+/* Settings */
+
+#settings h1 { margin: 0; font-size: 13px; font-weight: 600; }
+#settings .content { padding-bottom: 32px; }
+#settings h2 { margin-block: 0; padding-block: 20px 4px; color: var(--muted); font-size: 10px; }
+.setting { display: flex; align-items: center; gap: 16px; min-height: 48px; padding-block: 8px; text-align: start; }
+.setting:hover, .setting:focus-visible { background: var(--field); }
+.setting:focus-visible { outline-offset: -1px; }
+.setting-text { display: grid; flex: 1; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.setting-name { font-size: 14px; }
+.setting-note { color: var(--muted); font-size: 12px; }
+.setting-note:empty, .setting-state:empty { display: none; }
+.setting-state { margin-block: 0 8px; font-size: 12px; }
+/* Flat and square, as in the app */
+.switch { display: flex; flex: none; width: 38px; height: 20px; padding: 3px; border: 1px solid var(--muted); }
+.switch::before { content: ""; width: 12px; height: 12px; background: var(--muted); }
+[aria-checked="true"] > .switch { justify-content: flex-end; border-color: var(--text); background: var(--text); }
+[aria-checked="true"] > .switch::before { background: var(--bg); }
 
 /* Images */
 

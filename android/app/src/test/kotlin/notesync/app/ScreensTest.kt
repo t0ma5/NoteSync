@@ -14,7 +14,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -53,10 +56,11 @@ import notesync.app.data.SyncStatus
 import notesync.app.data.TEXT
 import notesync.app.data.prepareImage
 import notesync.app.data.with
-import notesync.app.ui.AboutBox
+import notesync.app.ui.BackupFiles
 import notesync.app.ui.Messages
 import notesync.app.ui.NotesScreens
 import notesync.app.ui.NotesTheme
+import notesync.app.ui.SettingsPage
 import notesync.app.ui.SyncBox
 import notesync.app.widget.TapActivity
 import org.junit.Assert.assertEquals
@@ -194,9 +198,16 @@ class ScreensTest {
         rule.onNodeWithText("THE BIN IS EMPTY").assertIsDisplayed()
         rule.onNodeWithText("Undo").assertDoesNotExist()
         rule.onNodeWithContentDescription("Back").performClick()
-        rule.onNodeWithContentDescription("Menu").performClick()
-        rule.onNodeWithText("Light theme").performClick()
+        openSetting("Light theme")
+        rule.onNodeWithText("Light theme").assertIsOn()
+        picture("settings-light")
+        rule.onNodeWithContentDescription("Back").performClick()
         picture("light")
+        openSetting("Light theme")
+        rule.onNodeWithText("Light theme").assertIsOff()
+        picture("settings")
+        rule.onNodeWithText("Source code").performScrollTo()
+        picture("settings-end")
     }
 
     @Test
@@ -240,14 +251,16 @@ class ScreensTest {
         rule.runOnIdle { MainScope().launch { app.sync!!.connect(makeCode("http://localhost:9")) } }
         rule.waitUntil(10_000) { app.sync!!.status.problem == Problem.OFFLINE }
         rule.onNodeWithText("OFFLINE").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Menu").performClick()
-        rule.onNodeWithText("Sync").performClick()
-        rule.onNodeWithText("The server can’t be reached. Changes wait here.").assertIsDisplayed()
+        openSetting("Sync")
+        // In the settings, and in the window above them
+        rule.onAllNodesWithText("The server can’t be reached. Changes wait here.").assertCountEquals(2)
         picture("sync-offline")
         rule.onNodeWithText("DISCONNECT").performClick()
         rule.onNodeWithText("Disconnect?").assertIsDisplayed()
         rule.onNodeWithText("DISCONNECT").performClick()
         rule.waitUntil { !app.sync!!.isLinked }
+        rule.onNodeWithText("Not connected. The notes are only on this phone.").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("OFFLINE").assertDoesNotExist()
         assertEquals(6, notes.list().size)
         assertEquals(null, app.code)
@@ -369,11 +382,13 @@ class ScreensTest {
     @Test
     fun `the app lock hides the notes, and the open one is still there afterwards`() {
         fill()
-        openMenu("App lock")
+        openSetting("App lock")
         rule.onNodeWithText("Set a screen lock on this phone first").assertIsDisplayed()
+        rule.onNodeWithText("App lock").assertIsOff()
         shadowOf(app.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
-        openMenu("App lock")
+        rule.onNodeWithText("App lock").performClick()
         assertTrue(app.lock.isOn)
+        rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("Work").performClick()
         rule.onNodeWithContentDescription("Add a row").performTextInput("Half typed")
         rule.runOnIdle { app.lock.onActivityStopped(rule.activity) }
@@ -391,6 +406,27 @@ class ScreensTest {
     private fun openMenu(name: String) {
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText(name).performClick()
+    }
+
+    private fun openSetting(name: String) {
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Settings").performClick()
+        rule.onNodeWithText(name).performScrollTo().performClick()
+    }
+
+    @Test
+    fun `undo is there for five seconds`() {
+        fill()
+        for ((title, time, isThere) in listOf(Triple("Work", 4_000L, true), Triple("Cups", 7_000L, false))) {
+            val id = notes.findByTitle(title)!!.id
+            rule.mainClock.autoAdvance = false
+            rule.onNodeWithText(title).performTouchInput { swipeLeft() }
+            rule.mainClock.advanceTimeBy(500)
+            assertTrue(notes.get(id)!!.number("trashed") > 0)
+            rule.mainClock.advanceTimeBy(time)
+            rule.onAllNodesWithText("Undo").assertCountEquals(if (isThere) 1 else 0)
+            rule.mainClock.autoAdvance = true
+        }
     }
 
     @Test
@@ -490,7 +526,7 @@ class ScreensTest {
     }
 
     @Test
-    fun `rows go to another list, and About`() {
+    fun `rows go to another list`() {
         fill()
         rule.onNodeWithText("Work").performClick()
         rule.onNodeWithContentDescription("Menu").performClick()
@@ -505,12 +541,6 @@ class ScreensTest {
         rule.onNodeWithText("Undo").performClick()
         rule.waitForIdle()
         assertTrue(notes.rows(notes.findByTitle("Work")!!.id)[2].text("text") == "Call Mika")
-        rule.onNodeWithContentDescription("Back").performClick()
-        rule.onNodeWithContentDescription("Menu").performClick()
-        rule.onNodeWithText("About").performScrollTo().performClick()
-        rule.onNodeWithText("CHECK FOR UPDATES").assertIsDisplayed()
-        picture("about")
-        rule.onNodeWithText("CLOSE").performClick()
     }
 
     // Closed without a title and without rows, a list goes away
@@ -542,18 +572,20 @@ class ScreensTest {
         var answer: String? = null
         rule.runOnUiThread {
             rule.activity.setContent {
-                NotesTheme(false) { AboutBox(Messages(rememberCoroutineScope(), remember { SnackbarHostState() }, ""), {}) { answer } }
+                val messages = Messages(rememberCoroutineScope(), remember { SnackbarHostState() }, "")
+                NotesTheme(false) { SettingsPage(app.sync!!, BackupFiles({}, {}, {}, null) {}, messages, false, {}, {}, null, {}) { answer } }
             }
         }
-        rule.onNodeWithText("CHECK FOR UPDATES").performClick()
+        rule.onNodeWithText("Check for updates").performScrollTo().performClick()
         rule.onNodeWithText("GitHub can’t be reached, or has no answer now.").assertIsDisplayed()
         answer = "0.0.9"
-        rule.onNodeWithText("CHECK FOR UPDATES").performClick()
+        rule.onNodeWithText("Check for updates").performScrollTo().performClick()
         rule.onNodeWithText("This is the newest version.").assertIsDisplayed()
         answer = "99.0"
-        rule.onNodeWithText("CHECK FOR UPDATES").performClick()
-        rule.onNodeWithText("DOWNLOAD").assertIsDisplayed()
-        picture("about-update")
+        rule.onNodeWithText("Check for updates").performScrollTo().performClick()
+        rule.onNodeWithText("Download").assertIsDisplayed()
+        rule.onNodeWithText("Version 99.0 is out. It installs over this one and keeps the notes.").assertIsDisplayed()
+        picture("settings-update")
     }
 
     @Test
@@ -642,15 +674,17 @@ class ScreensTest {
         rule.runOnUiThread { app.scope.launch { app.tick() } }
         rule.waitForIdle()
         assertEquals(before + 1, saved().size)
-        openMenu("Weekly backup  •")
+        openSetting("Weekly backup")
+        rule.onNodeWithText("Weekly backup").assertIsOff()
         assertEquals(false, app.weeklyBackup)
     }
 
     @Test
     fun `the people of the admin`() {
         rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Settings").performClick()
+        rule.onNodeWithText("Sync").assertIsDisplayed()
         rule.onNodeWithText("People").assertDoesNotExist()
-        rule.onNodeWithText("Bin").performClick()
         rule.runOnIdle {
             app.code = makeCode("http://localhost:9")
             app.status = SyncStatus(1, null, admin = true)
@@ -662,8 +696,7 @@ class ScreensTest {
         rule.runOnUiThread {
             rule.activity.setContent { NotesTheme(false) { NotesScreens(notes, restarted, null, {}, false) {} } }
         }
-        rule.onNodeWithContentDescription("Menu").performClick()
-        rule.onNodeWithText("People").performClick()
+        openSetting("People")
         rule.onNodeWithText("Mika").assertIsDisplayed()
         picture("people")
         rule.onAllNodesWithText("CODE").onFirst().performClick()

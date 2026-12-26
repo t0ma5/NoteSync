@@ -368,14 +368,14 @@ private fun NoteMenu(
                 }
             },
             Choice(R.string.share, action = onShare),
-            Choice(R.string.add_image, action = onAddImage).takeIf { !readOnly },
+            Choice(R.string.remind_me, true.takeIf { (notes.get(id)?.number("remind") ?: 0) > 0 }, action = onRemind),
+            Choice(R.string.add_image, divider = true, action = onAddImage).takeIf { !readOnly },
             Choice(R.string.paste_image, action = onPasteImage).takeIf { !readOnly && context.hasCopiedImage() },
             onLink?.let { Choice(R.string.link_note, action = it) }.takeIf { !readOnly },
-            Choice(R.string.remind_me, true.takeIf { (notes.get(id)?.number("remind") ?: 0) > 0 }, action = onRemind),
             onConvert?.let { Choice(if (notes.get(id)?.text("type") == TEXT) R.string.make_checklist else R.string.make_note, action = it) },
             onMove?.let { Choice(R.string.move_rows, action = it) },
             Choice(R.string.older_versions, action = onVersions).takeIf { !readOnly },
-            Choice(R.string.read_only, readOnly) { notes.update(id, "readOnly" to !readOnly) },
+            Choice(R.string.read_only, readOnly, divider = readOnly) { notes.update(id, "readOnly" to !readOnly) },
             Choice(R.string.uncheck_all, divider = true) { notes.update(done.map { it.id }, "done" to false) }.takeIf { done.isNotEmpty() && !readOnly },
             Choice(R.string.delete_done, action = onDeleteDone).takeIf { done.isNotEmpty() && !readOnly },
             Choice(R.string.delete, divider = true) {

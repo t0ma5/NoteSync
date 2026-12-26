@@ -67,7 +67,7 @@ fun stateOf(sync: Sync): String? = when {
 }
 
 @Composable
-private fun describe(status: SyncStatus): String {
+fun describe(status: SyncStatus): String {
     val time = status.time?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
     val problem = when (status.problem) {
         Problem.OFFLINE -> R.string.sync_offline

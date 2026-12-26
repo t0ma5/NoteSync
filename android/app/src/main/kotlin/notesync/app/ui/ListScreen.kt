@@ -64,7 +64,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import notesync.app.NotesApp
 import notesync.app.R
 import notesync.app.data.CHECKLIST
 import notesync.app.data.COUNTER
@@ -89,20 +88,15 @@ fun ListScreen(
     // Copied images, into a new note
     onPaste: () -> Unit,
     syncState: String?,
-    onSync: () -> Unit,
     onAddShared: () -> Unit,
-    // Null for everyone but the admin
-    onPeople: (() -> Unit)?,
+    onSettings: () -> Unit,
     startSearch: Boolean,
     onSearching: () -> Unit,
     now: Long,
-    light: Boolean,
-    onLight: (Boolean) -> Unit,
     onOpen: (id: String, isNew: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val lock = (context.applicationContext as NotesApp).lock
     var inBin by rememberSaveable { mutableStateOf(false) }
     var words by rememberSaveable { mutableStateOf<String?>(null) }
     var chosenTag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -110,7 +104,6 @@ fun ListScreen(
     // The notes that are selected, or null while none can be
     var selected by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var askTags by rememberSaveable { mutableStateOf(false) }
-    var showAbout by rememberSaveable { mutableStateOf(false) }
     val tags = notes.tags()
     val tag = tags.find { it.equals(chosenTag, ignoreCase = true) }?.takeIf { !inBin }
     LaunchedEffect(startSearch) {
@@ -198,25 +191,10 @@ fun ListScreen(
                         listOf(Choice(R.string.empty_bin) { toDelete = notes.bin().map { it.id } })
                     } else {
                         listOfNotNull(
-                            Choice(R.string.bin) { inBin = true },
                             Choice(R.string.select_notes) { selected = emptyList() }.takeIf { ids.size > 1 },
-                            Choice(R.string.sync, action = onSync),
+                            Choice(R.string.bin) { inBin = true },
                             Choice(R.string.add_shared, action = onAddShared),
-                            onPeople?.let { Choice(R.string.people, action = it) },
-                            Choice(R.string.import_short, divider = true, action = files.open),
-                            Choice(R.string.save_backup, action = files.save),
-                            Choice(R.string.export_markdown, action = files.export),
-                            files.weekly?.let { Choice(R.string.weekly_backup, it, action = files.onWeekly) },
-                            Choice(R.string.app_lock, lock.isOn) {
-                                if (lock.isPossible) {
-                                    lock.turn(!lock.isOn)
-                                    messages.show(resources.getString(if (lock.isOn) R.string.lock_on else R.string.lock_off))
-                                } else {
-                                    messages.show(resources.getString(R.string.lock_impossible))
-                                }
-                            },
-                            Choice(R.string.light_theme, light, divider = true) { onLight(!light) },
-                            Choice(R.string.about) { showAbout = true },
+                            Choice(R.string.settings, action = onSettings),
                         )
                     }
                 }
@@ -265,9 +243,6 @@ fun ListScreen(
         }
     }
 
-    if (showAbout) {
-        AboutBox(messages, { showAbout = false })
-    }
     if (askTags && chosen != null) {
         TagsBox({ askTags = false }) {
             notes.addTags(chosen, it)

@@ -49,7 +49,6 @@
     <string name="delete_done">Delete done rows</string>
     <string name="delete">Delete</string>
     <string name="restore">Restore</string>
-    <string name="move">Drag to move</string>
     <string name="move_up">Move up</string>
     <string name="move_down">Move down</string>
     <string name="one_less">One less: %1$s</string>
@@ -87,7 +86,7 @@
     <string name="backup_other_code">It is not this code, or the file is damaged</string>
     <string name="file_failed">The file could not be opened</string>
 
-    <string name="sync_intro">In the browser extension: menu, Sync, Add phone. Then scan the code, or paste it here. Notes that are already here are added to the synced ones.</string>
+    <string name="sync_intro">In the browser extension: menu, Settings, Sync, Add phone. Then scan the code, or paste it here. Notes that are already here are added to the synced ones.</string>
     <string name="scan">Scan</string>
     <string name="connect">Connect</string>
     <string name="connected">Connected</string>
@@ -147,7 +146,7 @@
     <string name="remove">Remove</string>
     <string name="remove_question">Remove %1$s?</string>
     <string name="remove_text">They can no longer sync, also not shared notes. Their notes stay on their devices.</string>
-    <string name="person_code_text">For %1$s only: whoever has this code can read all their notes. They paste it in menu, Sync.</string>
+    <string name="person_code_text">For %1$s only: whoever has this code can read all their notes. They paste it in menu, Settings, Sync.</string>
     <string name="people_failed">The server can’t be reached. Nothing was changed.</string>
 
     <string name="widget_name">Note</string>
@@ -188,8 +187,6 @@
     <string name="no_such_note">There is no note called “%1$s”</string>
 
     <string name="app_lock">App lock</string>
-    <string name="lock_on">The app locks after a minute in the background. Widgets still show their note.</string>
-    <string name="lock_off">App lock is off</string>
     <string name="lock_impossible">Set a screen lock on this phone first</string>
     <string name="locked">Locked</string>
     <string name="unlock">Unlock</string>
@@ -233,8 +230,6 @@
     </plurals>
 
     <string name="weekly_backup">Weekly backup</string>
-    <string name="weekly_on">Saved once a week in Download, in “NoteSync”</string>
-    <string name="weekly_off">Weekly backup is off</string>
     <string name="backup_failed">The weekly backup could not be saved</string>
 
     <string name="select_notes">Select notes</string>
@@ -249,8 +244,21 @@
     <string name="add_tags_text">With commas between them. Notes that are read only stay as they are.</string>
     <string name="tags_added">Tags added</string>
 
+    <string name="settings">Settings</string>
+    <string name="look">Look</string>
+    <string name="security">Security</string>
+    <string name="backup">Backup</string>
+    <string name="sync_none">Not connected. The notes are only on this phone.</string>
+    <string name="people_note">Who else may sync on your server</string>
+    <string name="app_lock_note">Asks for your fingerprint, face or PIN after a minute in the background. Widgets still show their note.</string>
+    <string name="weekly_note">Once a week in Download, in “NoteSync”</string>
+    <string name="save_note">One file, encrypted with your pairing code</string>
+    <string name="save_note_plain">One file. Not encrypted: that needs the pairing code of sync.</string>
+    <string name="import_note">A backup, or Markdown files</string>
+    <string name="export_note">To read without this app. Not encrypted.</string>
+    <string name="version_note">This is version %1$s. Asks GitHub, only when you press it.</string>
     <string name="about">About</string>
-    <string name="about_text">Free software under the AGPL-3.0, without any warranty.</string>
+    <string name="about_text">Free software under the AGPL-3.0, without any warranty</string>
     <string name="source_code">Source code</string>
     <string name="check_updates">Check for updates</string>
     <string name="update_asking">Asking GitHub</string>

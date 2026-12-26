@@ -145,7 +145,7 @@ export function showMessage(text, undo) {
   parent.append(bar)
   bar.showPopover()
   clearTimeout(snackbarTimer)
-  snackbarTimer = setTimeout(() => bar.matches(':popover-open') && bar.hidePopover(), undo ? 8000 : 4000)
+  snackbarTimer = setTimeout(() => bar.matches(':popover-open') && bar.hidePopover(), undo ? 5000 : 4000)
 }
 
 // Drag and drop inside one container. Items carry data-id and data-group; they only move within their group.

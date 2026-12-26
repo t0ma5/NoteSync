@@ -2,12 +2,13 @@ import { cleanImages } from '../shared/images.js'
 import { compareOrder, getField, hasWords, linesWith, linkName, marksIn, newId, orderBetween, rowsIn, searchWords, tagsIn } from '../shared/records.js'
 import { importBackup, LOCKED, needsPassword, openTomatoBackup } from './backup.js'
 import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
-import { askMove, askNote, askReminder, backupIfDue, convertNote, isBackupOn, isDue, remindTime, saveBackup, saveMarkdown, setBackupOn, showAbout, showTime, showVersions } from './extras.js'
+import { askMove, askNote, askReminder, backupIfDue, convertNote, isDue, remindTime, showTime, showVersions } from './extras.js'
 import { importMarkdown, isMarkdown } from './import.js'
 import { renderMarkdown, setTask } from './markdown.js'
 import { addImages, forgetImages, isImage, showImages } from './pictures.js'
+import { refreshSettings, showSettings } from './settings.js'
 import { openNotes, tellBackground } from './storage.js'
-import { addShared, askToShare, backupKey, isAdmin, showPeople, showShareCode, showSync, startSync, syncNow } from './sync.js'
+import { addShared, askToShare, backupKey, showShareCode, showSync, startSync, syncNow } from './sync.js'
 
 const PINNED_ROWS = 12
 
@@ -879,6 +880,7 @@ function noteMenu(id) {
     }],
     ['Share', () => share(id)],
     ['Remind me', () => askReminder(engine, id, (remind, repeat) => change(id, { remind, repeat })), remindTime(note) > 0 || undefined],
+    null,
     !readOnly && ['Add image', () => chooseImage(id)],
     !readOnly && open.type === 'text' && !open.markdown && ['Link to a note', () => insertLink(false)],
     !readOnly && open.type !== 'counter' && (rowsOf(id).length > 0 || open.add?.value.trim() || rowsIn(getField(note, 'body') ?? '', true).length > 0) &&
@@ -1102,44 +1104,28 @@ function leaveBin() {
   search.value = ''
 }
 
-async function mainMenu() {
-  const isLight = document.documentElement.dataset.theme === 'light'
-  const backupOn = await isBackupOn()
+function mainMenu() {
   const trashed = engine.records('note').filter(isTrashed)
   return [
-    showBin
-      ? ['Back to notes', () => { leaveBin(); refreshNow() }]
-      : ['Bin', () => { leaveBin(); showBin = true; refreshNow() }],
-    !showBin && visibleNotes().length > 1 && ['Select notes', () => select([])],
-    showBin && trashed.length > 0 && ['Empty bin', () => deleteForGood(trashed)],
-    null,
-    ['Sync', () => isPopup && !linked() ? openTab('?sync') : showSync()],
-    ['Add shared note', async () => {
-      await addShared(engine)
-      refresh()
-    }],
-    isAdmin() && ['People', () => showPeople(engine)],
-    ['Import', chooseBackup],
-    ['Save backup', async () => {
-      await saveBackup(engine)
-      showMessage(linked() ? 'Saved, encrypted with your pairing code' : 'Saved without encryption: that needs the pairing code of sync')
-    }],
-    ['Export as Markdown', async () => {
-      await saveMarkdown(engine)
-      showMessage('Saved as Markdown files. They are not encrypted.')
-    }],
-    ['Weekly backup', async () => {
-      await setBackupOn(!backupOn)
-      showMessage(backupOn ? 'Weekly backup is off' : 'Saved once a week in your downloads, in “NoteSync”')
-      await backupIfDue(engine)
-    }, backupOn],
-    null,
-    ['Light theme', () => {
-      localStorage.setItem('theme', isLight ? 'dark' : 'light')
-      document.documentElement.dataset.theme = isLight ? 'dark' : 'light'
-    }, isLight],
-    ['Keyboard shortcuts', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' })],
-    ['About', () => showAbout(chrome.runtime.getManifest().version)],
+    ...(showBin
+      ? [
+          ['Back to notes', () => { leaveBin(); refreshNow() }],
+          trashed.length > 0 && ['Empty bin', () => deleteForGood(trashed)]
+        ]
+      : [
+          visibleNotes().length > 1 && ['Select notes', () => select([])],
+          ['Bin', () => { leaveBin(); showBin = true; refreshNow() }],
+          ['Add shared note', async () => {
+            await addShared(engine)
+            refresh()
+          }],
+          ['Settings', () => showSettings({
+            engine,
+            isLinked: linked,
+            openSync: () => isPopup && !linked() ? openTab('?sync') : showSync(),
+            chooseBackup
+          })]
+        ]),
     isPopup && null,
     isPopup && ['Open beside the page', async () => {
       try {
@@ -1185,14 +1171,17 @@ async function clearOldBin() {
 }
 
 engine = await openNotes(refresh)
-const linked = await startSync(engine.channel, state => { $('sync-state').textContent = state })
+const linked = await startSync(engine.channel, state => {
+  $('sync-state').textContent = state
+  refreshSettings()
+})
 await clearOldBin()
 await finishRenames()
 $('menu').append(icon('menu'))
 $('new').append(icon('plus'))
 $('stop-selecting').append(icon('close'))
 $('stop-selecting').addEventListener('click', () => select(null))
-$('menu').addEventListener('click', async () => openMenu($('menu'), await mainMenu()))
+$('menu').addEventListener('click', () => openMenu($('menu'), mainMenu()))
 $('new').addEventListener('click', () => openMenu($('new'), [
   ['Note', () => createNote('text')],
   ['Checklist', () => createNote('checklist')],

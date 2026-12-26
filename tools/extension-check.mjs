@@ -81,7 +81,14 @@ async function openBrowser(name) {
         const expression = `(async () => {
           const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
           const $ = (selector, root = document) => root.querySelector(selector)
-          const button = (name, root = document) => [...root.querySelectorAll('button')].find(b => b.textContent === name || b.title === name || b.ariaLabel === name)
+          const button = (name, root = document) => [...root.querySelectorAll('button')].find(b => b.textContent === name || b.title === name || b.ariaLabel === name || $('.setting-name', b)?.textContent === name)
+          // Opens the settings, if they are not open yet, and presses one
+          const setting = async name => {
+            if (!$('#settings').open) {
+              button('Menu').click(); await wait(100); button('Settings', $('.menu')).click(); await until(() => $('#settings').open)
+            }
+            button(name, $('#settings')).click(); await wait(200)
+          }
           const type = (field, value) => { field.value = value; field.dispatchEvent(new Event('input')) }
           const titles = () => [...document.querySelectorAll('.note h2 button')].map(b => b.textContent).sort()
           const until = async test => { for (let i = 0; i < 300 && !await test(); i++) await wait(50); if (!await test()) throw new Error('never: ' + test) }
@@ -134,7 +141,7 @@ const importNotes = `
   const files = new DataTransfer(); files.items.add(new File([${JSON.stringify(backup)}], 'b.json'))
   $('#file').files = files.files; $('#file').dispatchEvent(new Event('change')); await until(() => titles().length === 2);`
 const connectWith = pairing => `
-  button('Menu').click(); await wait(100); button('Sync').click(); await wait(200)
+  await setting('Sync');
   type($('#question input'), ${JSON.stringify(pairing)}); button('Connect').click()
   await until(() => $('#snackbar').textContent === 'Connected');`
 const connect = connectWith(code)
@@ -148,7 +155,7 @@ try {
   const pageA = await a.open()
   const pageB = await b.open()
   await pageA.run(importNotes + 'type($("#search"), "")')
-  assert.equal(await pageA.run(`button('Menu').click(); await wait(100); button('Sync').click(); await wait(200)
+  assert.equal(await pageA.run(`await setting('Sync');
     type($('#question input'), 'TN1.wrong'); button('Connect').click(); await wait(200); const text = $('#question .error').textContent; button('Cancel').click(); return text`), 'This code is not complete.')
   await pageA.run(connect)
   await pageB.run(importNotes + connect)
@@ -157,7 +164,7 @@ try {
   assert.deepEqual(await pageA.run('return titles()'), ['Plan', 'Shopping'])
   console.log('both connected, the same backup on both gives each note once')
 
-  await pageA.run("button('Menu').click(); await wait(100); button('Sync').click(); await wait(200)")
+  await pageA.run("await setting('Sync')")
   await pageA.picture('sync')
   await pageA.run("button('Add phone').click(); await until(() => $('.qr'))")
   await pageA.picture('qr')
@@ -190,7 +197,7 @@ try {
   assert.deepEqual(await pageB.run(sync + "button('Back').click(); await wait(100); return [...document.querySelectorAll('.note .text')].map(e => e.textContent)"), ['Milk', 'Eggs'])
   console.log('server away and back: shown, and nothing lost')
 
-  await pageB.run("button('Menu').click(); await wait(100); button('Sync').click(); await wait(200); button('Disconnect').click(); await wait(200); button('Disconnect').click(); await wait(500)")
+  await pageB.run("await setting('Sync'); button('Disconnect').click(); await wait(200); button('Disconnect').click(); await wait(500)")
   assert.deepEqual(await pageB.run('return [titles(), Boolean(button("Menu"))]'), [['Plan', 'Shopping'], true])
   await pageB.run(connect)
   assert.deepEqual(await pageB.run(sync + 'return titles()'), ['Plan', 'Shopping'])
@@ -212,18 +219,18 @@ try {
   console.log('shared right after a change on another device: the change is in it')
 
   // B now belongs to a friend, who connects with a pairing code of their own
-  await pageB.run("button('Menu').click(); await wait(100); button('Sync').click(); await wait(200); button('Disconnect').click(); await wait(200); button('Disconnect').click(); await wait(500)")
+  await pageB.run("await setting('Sync'); button('Disconnect').click(); await wait(200); button('Disconnect').click(); await wait(500)")
   const friendCode = await pageA.run(`
     let copied; navigator.clipboard.writeText = async text => { copied = text }
-    button('Menu').click(); await wait(100); button('People').click(); await wait(100); button('Add person').click(); await wait(100)
+    await setting('People'); button('Add person').click(); await wait(100)
     type($('#question input'), 'Mika'); button('Add', $('#question')).click()
     await until(() => $('.qr')); button('Copy code').click(); await wait(100); button('Close').click(); await wait(100)
-    button('Menu').click(); await wait(100); button('People').click(); await until(() => $('.people li')); return copied`)
+    await setting('People'); await until(() => $('.people li')); return copied`)
   await pageA.picture('people')
   await pageA.run("button('Close').click()")
   await wait(3500)
   await pageB.run(connectWith(friendCode))
-  assert.equal(await pageB.run(sync + "button('Menu').click(); await wait(100); const seen = Boolean(button('People')); document.querySelector('.menu').hidePopover(); return seen"), false)
+  assert.equal(await pageB.run(sync + "button('Menu').click(); await wait(100); button('Settings', $('.menu')).click(); await until(() => $('#settings').open); const seen = !button('People', $('#settings')).hidden; $('#settings').close(); return seen"), false)
   const shareCode = await pageA.run(`
     let copied; navigator.clipboard.writeText = async text => { copied = text }
     button('Shopping').click(); await wait(100); type($('#editor .add'), 'Half typed')
@@ -247,11 +254,11 @@ try {
   assert.deepEqual(await pageA.run("button('Back').click(); await wait(100); return titles()"), ['Plan', 'Shopping'])
   console.log('shared with a friend: both see the same rows, and only of that note')
 
-  await pageA.run(`button('Menu').click(); await wait(100); button('People').click(); await wait(100); button('Remove').click(); await wait(100)
+  await pageA.run(`await setting('People'); button('Remove').click(); await wait(100)
     button('Remove', $('#question')).click(); await until(() => $('#question').open && !$('.people li') && button('Add person')); button('Close').click()`)
   await wait(3500)
   assert.equal(await pageB.run(sync + "return $('#sync-state').textContent"), 'Not synced')
-  console.log('added and removed in the People menu, which only the admin has')
+  console.log('added and removed in People, which only the admin has')
 
   // The four extras
   await pageA.run(sync)
@@ -382,7 +389,7 @@ try {
   assert.equal(await pageA.run("return titles().filter(title => title === 'Image').length"), 1)
   await pageA.run(sync)
   // B is the same person on another computer
-  await pageB.run("button('Menu').click(); await wait(100); button('Sync').click(); await wait(200); button('Disconnect').click(); await wait(200); button('Disconnect').click(); await wait(500)")
+  await pageB.run("await setting('Sync'); button('Disconnect').click(); await wait(200); button('Disconnect').click(); await wait(500)")
   await pageB.run(connect)
   await pageB.run(sync + "button('Image').click(); await until(() => $('#editor .image img')?.naturalWidth); button('Back').click()")
   console.log('a pasted screenshot arrives on the other computer')
@@ -428,9 +435,17 @@ try {
   assert.deepEqual(await several.run(`button('Back').click(); await wait(200); const before = ${names}; const last = [...document.querySelectorAll('.note h2 button')].at(-1); last.focus()
     last.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })); await wait(300)
     const after = ${names}; return [after.at(-2) === before.at(-1), after.at(-1) === before.at(-2), document.activeElement.textContent === before.at(-1)]`), [true, true, true])
-  await several.run(`window.fetch = async () => new Response(JSON.stringify({ assets: [{ name: 'NoteSync-extension_99.0.0.zip' }] })); ${chooseMenu('Menu', 'About')} button('Check for updates').click(); await until(() => button('Download'))`)
+  await several.run(`window.fetch = async () => new Response(JSON.stringify({ assets: [{ name: 'NoteSync-extension_99.0.0.zip' }] })); await setting('Check for updates'); await until(() => button('Download')); $('#settings .content').scrollTo(0, 9999)`)
   await several.picture('about')
-  await several.run("button('Close').click()")
+  assert.deepEqual(await several.run(`const on = name => button(name).ariaChecked; const before = [on('Light theme'), on('Weekly backup')]
+    button('Light theme').click(); const theme = [document.documentElement.dataset.theme, localStorage.getItem('theme')]; $('#settings .content').scrollTo(0, 0); window.scrollTo(0, 0)
+    return [before, theme, on('Light theme')]`), [['false', 'true'], ['light', 'light'], 'true'])
+  await several.picture('settings-light')
+  await several.run("button('Light theme').click()")
+  await several.picture('settings')
+  // Turned off, it stays off
+  assert.equal(await several.run("button('Weekly backup').click(); await wait(200); button('Back', $('#settings')).click(); await wait(200); button('Menu').focus(); button('Menu').click(); await wait(100); button('Settings', $('.menu')).click(); await until(() => $('#settings').open); return button('Weekly backup').ariaChecked"), 'false')
+  assert.equal(await several.run("button('Weekly backup').click(); await wait(200); button('Back', $('#settings')).click(); await wait(200); return document.activeElement.id"), 'menu')
   // "All" means what is shown now, not when selecting began
   await several.run(chooseMenu('Menu', 'Select notes') + "button('saved').click(); await wait(100)")
   assert.deepEqual(await several.run("button('All', $('#selection')).click(); await wait(100); return [$('#selected').textContent, titles().length + ' selected', document.activeElement !== document.body]").then(([a, b, c]) => [a === b, c]), [true, true])

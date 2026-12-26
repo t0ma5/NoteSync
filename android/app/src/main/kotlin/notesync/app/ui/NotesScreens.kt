@@ -42,6 +42,8 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
@@ -58,6 +60,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import notesync.app.BACKUP_TYPE
 import notesync.app.Incoming
 import notesync.app.NotesApp
@@ -87,8 +90,11 @@ private val DraftsSaver = Saver<SnapshotStateMap<String, String>, HashMap<String
     restore = { saved -> mutableStateMapOf<String, String>().apply { putAll(saved) } },
 )
 
+// Long enough to read and tap, short enough not to be in the way
+private const val UNDO_TIME = 5_000L
+
 // Short messages at the bottom; a new one replaces the one before
-class Messages(private val scope: CoroutineScope, private val host: SnackbarHostState, private val undoLabel: String) {
+class Messages(private val scope: CoroutineScope, private val host: SnackbarHostState, private val undoLabel: String, private val accessibility: AccessibilityManager? = null) {
     private var job: Job? = null
 
     fun clear() {
@@ -98,9 +104,15 @@ class Messages(private val scope: CoroutineScope, private val host: SnackbarHost
     fun show(text: String, undo: (() -> Unit)? = null) {
         job?.cancel()
         job = scope.launch {
-            val duration = if (undo == null) SnackbarDuration.Short else SnackbarDuration.Long
-            if (host.showSnackbar(text, undoLabel.takeIf { undo != null }, duration = duration) == SnackbarResult.ActionPerformed) {
-                undo?.invoke()
+            if (undo == null) {
+                host.showSnackbar(text)
+                return@launch
+            }
+            // Android gives more time to those who asked for it in its settings
+            val time = accessibility?.calculateRecommendedTimeoutMillis(UNDO_TIME, containsText = true, containsControls = true) ?: UNDO_TIME
+            val result = withTimeoutOrNull(time) { host.showSnackbar(text, undoLabel, duration = SnackbarDuration.Indefinite) }
+            if (result == SnackbarResult.ActionPerformed) {
+                undo()
             }
         }
     }
@@ -125,6 +137,7 @@ fun NotesScreens(
     var isNew by rememberSaveable { mutableStateOf(false) }
     var showSync by rememberSaveable { mutableStateOf(false) }
     var showPeople by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     // The notes whose links led to the open one
     var cameFrom by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     // Saves what is typed in the open note but not added yet
@@ -138,7 +151,8 @@ fun NotesScreens(
     val drafts = rememberSaveable(saver = DraftsSaver) { mutableStateMapOf() }
     val host = remember { SnackbarHostState() }
     val undo = stringResource(R.string.undo)
-    val messages = remember(host, undo) { Messages(screen, host, undo) }
+    val accessibility = LocalAccessibilityManager.current
+    val messages = remember(host, undo, accessibility) { Messages(screen, host, undo, accessibility) }
     val listState = rememberLazyListState()
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -163,12 +177,19 @@ fun NotesScreens(
                 cameFrom = emptyList()
                 showSync = false
                 showPeople = false
+                showSettings = false
                 addShared = false
                 shareId = null
                 startSearch = start == SEARCH
                 isNew = start in listOf(TEXT, CHECKLIST)
                 openId = if (isNew) notes.addNote(start, null) else null
                 onStarted()
+            }
+        }
+        LaunchedEffect(openId) {
+            // Back from a note leads to the list
+            if (openId != null) {
+                showSettings = false
             }
         }
         Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
@@ -213,9 +234,13 @@ fun NotesScreens(
             CompositionLocalProvider(LocalOpenNote provides follow, LocalDrafts provides drafts) {
                 if (note == null) {
                     val files = rememberBackupFiles(notes, sync, messages)
-                    ListScreen(notes, listState, messages, files, pasteNew, stateOf(sync), { showSync = true }, { if (sync.isLinked) addShared = true else showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, startSearch, { startSearch = false }, now, light, onLight) { id, new ->
-                        openId = id
-                        isNew = new
+                    if (showSettings) {
+                        SettingsPage(sync, files, messages, light, onLight, { showSync = true }, { showPeople = true }.takeIf { sync.isLinked && sync.status.admin }, { showSettings = false })
+                    } else {
+                        ListScreen(notes, listState, messages, files, pasteNew, stateOf(sync), { if (sync.isLinked) addShared = true else showSync = true }, { showSettings = true }, startSearch, { startSearch = false }, now) { id, new ->
+                            openId = id
+                            isNew = new
+                        }
                     }
                 } else {
                     key(note.id) {
@@ -271,7 +296,7 @@ fun NotesScreens(
 }
 
 // weekly: null = this phone can't
-class BackupFiles(val open: () -> Unit, val save: () -> Unit, val export: () -> Unit, val weekly: Boolean?, val onWeekly: () -> Unit)
+class BackupFiles(val open: () -> Unit, val save: () -> Unit, val export: () -> Unit, val weekly: Boolean?, val onWeekly: (Boolean) -> Unit)
 
 private suspend fun Context.write(uri: Uri, write: (OutputStream) -> Unit): Boolean = withContext(Dispatchers.IO) {
     try {
@@ -386,12 +411,8 @@ private fun rememberBackupFiles(notes: Notes, sync: Sync, messages: Messages): B
         }
     }
     val app = context.applicationContext as NotesApp
-    val onWeekly = {
-        app.weeklyBackup = !app.weeklyBackup
-        messages.show(resources.getString(if (app.weeklyBackup) R.string.weekly_on else R.string.weekly_off))
-    }
     // Any type: file managers often don't know what a .notesync is
-    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("notesync-${LocalDate.now()}.notesync") }, { export.launch("notesync-${LocalDate.now()}.zip") }, app.weeklyBackup.takeIf { canSaveToDownloads }, onWeekly)
+    return BackupFiles({ open.launch(arrayOf("*/*")) }, { save.launch("notesync-${LocalDate.now()}.notesync") }, { export.launch("notesync-${LocalDate.now()}.zip") }, app.weeklyBackup.takeIf { canSaveToDownloads }) { app.weeklyBackup = it }
 }
 
 @Composable

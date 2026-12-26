@@ -46,6 +46,9 @@ function describe() {
   }
 }
 
+// For the settings
+export const syncText = () => link ? describe() : 'Not connected. The notes are only in this browser.'
+
 export function showSync() {
   redraw = null
   if (!link) {
@@ -73,7 +76,7 @@ export function showSync() {
         }),
         button('Add phone', () => {
           redraw = null
-          showCode('Add phone', 'In the app: menu, Sync, Scan. For your own devices only: whoever has this code can read all your notes.', link.code)
+          showCode('Add phone', 'In the app: menu, Settings, Sync, Scan. For your own devices only: whoever has this code can read all your notes.', link.code)
         }),
         button('Sync now', () => tellBackground('sync')),
         button('Close', leave, 'primary')))
@@ -254,7 +257,7 @@ export function showPeople(engine) {
   }
   const showPerson = async person => {
     const { server } = await readCode(PAIRING, link.code)
-    await showCode(nameOf(person), `For ${nameOf(person)} only: whoever has this code can read all their notes. They paste it in menu, Sync.`, await makeCode(PAIRING, server, engine.personKey(person.id)))
+    await showCode(nameOf(person), `For ${nameOf(person)} only: whoever has this code can read all their notes. They paste it in menu, Settings, Sync.`, await makeCode(PAIRING, server, engine.personKey(person.id)))
   }
   const add = async () => {
     const name = (await ask({ title: 'Add person', text: 'They get notes of their own and can’t see yours. The name is only for you.', action: 'Add', input: 'text' }))?.trim()

@@ -66,11 +66,11 @@ The exact format is in `docs/FORMAT.md`.
    server who that is. Both are in `.tools/`, which is not in git.
 2. In `worker/`: `npx wrangler deploy --domain <address without https://> --secrets-file ../.tools/secrets.json`.
    The address is not in `wrangler.jsonc`, because this repository is public.
-3. In the extension: menu → Sync, paste the code. Then Add phone, and scan it with the app.
+3. In the extension: menu → Settings → Sync, paste the code. Then Add phone, and scan it with the app.
 
 ## Other people
 
-Menu → People, only there for the admin: add someone by name and give them their code. They have notes of their own, and
+Menu → Settings → People, only there for the admin: add someone by name and give them their code. They have notes of their own, and
 can sync until they are removed. The apps can't make anyone an admin; the server only takes the code it was deployed with.
 The admin made the codes, so the admin could read those notes.
 
@@ -107,7 +107,7 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
 - **Beside the page** (browser): menu → Open beside the page, or Alt+B. The toolbar window closes with every click outside of
   it; the notes in the side panel stay.
 - **Keys** (browser): Alt+N opens the notes on any page, Alt+B shows them beside it, and Alt+S saves the marked text, or the
-  whole page when nothing is marked. Menu → Keyboard shortcuts changes them. In the list, Alt+Up and Alt+Down move the note
+  whole page when nothing is marked. Settings → Keyboard shortcuts changes them. In the list, Alt+Up and Alt+Down move the note
   that has the focus, and in a checklist the row.
 - **Several notes at once:** menu → Select notes, or a click with Ctrl in the browser. Then pin them, add tags or delete them.
 - **Rows to another list:** menu of a checklist or counter → Move rows.
@@ -118,7 +118,7 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
 - **Tags:** write `#work` anywhere in a note, or use the field for tags under it. The filter above the list shows them.
   Tags in quotes and code don't count.
 - **Shortcuts** (Android): long press on the app icon → New note, New checklist or Search.
-- **Pairing code in the password manager** (Android): offered after connecting, and later in menu → Sync → Save code
+- **Pairing code in the password manager** (Android): offered after connecting, and later in Settings → Sync → Save code
   (Android 14 or later). Whoever loses all devices needs this code: nobody can open the notes or backups without it.
 - **Reminders:** note menu → Remind me. A due one stays on top of the list until it is done. They only show while the
   notes are open; there are no system notifications.
@@ -127,7 +127,7 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
 - **Links between notes:** type `[[` in a text note and choose one, or note menu → Link to a note. It is written `[[Title]]` and
   can be tapped in View. When the other note gets a new title, links to it follow, except those in shared notes. Under a note,
   Linked from shows the notes that have a link to it.
-- **App lock** (Android menu): asks for the fingerprint, face or PIN of the phone, at the start and after a minute in the
+- **App lock** (Android, in Settings): asks for the fingerprint, face or PIN of the phone, at the start and after a minute in the
   background. Widgets still show their note.
 - **Older versions:** note menu → Older versions. One is kept when a note is changed again after 10 minutes, or when a
   lot is deleted at once; up to 20 for each note. Every device keeps its own, they are not synced.
@@ -137,9 +137,9 @@ On GitHub, `tools/cross-check.mjs` syncs the Android code with the extension's c
   the browser they can also be dropped on the window. The first heading or the name of the file becomes the title, a file
   with nothing but tasks a checklist. Of the fields at the start of a file, `tags` and `title` are kept. Images are
   only found in a zip. A note that is here already is not added again.
-- **Updates:** menu → About → Check for updates asks GitHub for the newest release, only when it is pressed. Nothing is
+- **Updates:** Settings → Check for updates asks GitHub for the newest release, only when it is pressed. Nothing is
   installed by itself.
-- **Weekly backup:** a file in the folder for downloads, under `NoteSync`. It can be turned off in the menu. It runs
+- **Weekly backup:** a file in the folder for downloads, under `NoteSync`. It can be turned off in Settings. It runs
   when the notes are opened, and needs Android 10 or later on the phone. Older files are not deleted.
 
 ## Android widget
