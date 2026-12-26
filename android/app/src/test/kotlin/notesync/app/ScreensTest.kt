@@ -418,6 +418,7 @@ class ScreensTest {
     fun `undo is there for five seconds`() {
         fill()
         for ((title, time, isThere) in listOf(Triple("Work", 4_000L, true), Triple("Cups", 7_000L, false))) {
+            rule.waitForIdle()
             val id = notes.findByTitle(title)!!.id
             rule.mainClock.autoAdvance = false
             rule.onNodeWithText(title).performTouchInput { swipeLeft() }
