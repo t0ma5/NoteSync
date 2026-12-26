@@ -118,7 +118,9 @@ header {
 #selected { flex: 1; min-width: 0; }
 #selected-actions { display: flex; gap: 8px; }
 .note input.pick { flex: none; align-self: center; margin: 0; }
-mark { background: color-mix(in srgb, var(--text) 24%, transparent); color: var(--text); }
+/* What was found is bright, the words around it are quiet, also in a name */
+mark { background: none; color: var(--text); font-weight: 500; }
+.note h2 button:has(mark) { color: var(--muted); }
 .hits { margin: 4px 0 0; padding: 0; color: var(--muted); font-size: 12px; list-style: none; }
 
 .empty { padding: 18vh 0; text-align: center; color: var(--muted); }

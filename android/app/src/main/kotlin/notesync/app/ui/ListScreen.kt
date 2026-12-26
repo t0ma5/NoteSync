@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -312,7 +313,8 @@ private fun NameLine(notes: Notes, note: Record, searched: List<String>) {
         Text(
             if (name.isEmpty()) AnnotatedString(stringResource(if (images > 0) R.string.image else R.string.untitled)) else marked(name, searched),
             Modifier.weight(1f),
-            if (name.isEmpty() && images == 0) muted else Color.Unspecified,
+            // Quiet around what was found in it, or that would look like the rest
+            if (name.isEmpty() && images == 0 || marksIn(name, searched).isNotEmpty()) muted else Color.Unspecified,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleMedium,
@@ -330,7 +332,7 @@ private fun NameLine(notes: Notes, note: Record, searched: List<String>) {
     }
 }
 
-// The words of the search stand out
+// The words of the search stand out: bright and stronger, in a text that is quiet
 @Composable
 private fun marked(text: String, searched: List<String>): AnnotatedString {
     val color = MaterialTheme.colorScheme.onSurface
@@ -338,7 +340,7 @@ private fun marked(text: String, searched: List<String>): AnnotatedString {
         buildAnnotatedString {
             append(text)
             for ((start, end) in marksIn(text, searched)) {
-                addStyle(SpanStyle(color = color, background = color.copy(alpha = 0.24f)), start, end)
+                addStyle(SpanStyle(color, fontWeight = FontWeight.Medium), start, end)
             }
         }
     }

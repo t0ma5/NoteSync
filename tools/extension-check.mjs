@@ -402,9 +402,13 @@ try {
   console.log('a pasted screenshot arrives on the other computer')
 
   // Search, a list made into a note and back, the export imported on the other computer, and links seen from the other side
-  await pageA.run("if ($('#editor').open) button('Back').click(); await wait(100); type($('#search'), 'eggs MÍLK'); await wait(200)")
+  await pageA.run("if ($('#editor').open) button('Back').click(); $('#settings').close(); await wait(100); type($('#search'), 'eggs MÍLK'); await wait(200)")
   await pageA.picture('search')
   assert.deepEqual(await pageA.run("return [titles(), [...document.querySelectorAll('mark')].map(mark => mark.textContent)]"), [['Shopping', 'Shopping'], ['Milk', 'Eggs', 'Milk', 'Eggs']])
+  // In a name too: bright, and the rest of it quiet
+  assert.deepEqual(await pageA.run(`const colorOf = element => getComputedStyle(element).color; const name = () => $('.note h2 button'); const plain = colorOf(name()); type($('#search'), 'shop'); await wait(200)
+    return [colorOf($('mark', name())) === plain, colorOf(name()) === plain, colorOf(name()) === colorOf($('.note-info')), getComputedStyle($('mark')).backgroundColor]`), [true, false, true, 'rgba(0, 0, 0, 0)'])
+  await pageA.picture('search-name')
   await pageA.run("type($('#search'), ''); await wait(100); button('Shopping').click(); await wait(100)")
   const rowsBefore = await pageA.run(`return ${shownRows}`)
   await pageA.run("type($('#editor .add'), 'Typed'); button('More').click(); await wait(100); button('Make it a note').click(); await until(() => $('#editor .body'))")

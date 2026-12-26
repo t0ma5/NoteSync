@@ -182,6 +182,9 @@ class ScreensTest {
         picture("search")
         rule.onNodeWithText("Trip to Tampere").assertIsDisplayed()
         rule.onNodeWithText("Work").assertDoesNotExist()
+        rule.onNode(hasSetTextAction()).performTextInput(" tampere")
+        rule.onNodeWithText("Trip to Tampere").assertIsDisplayed()
+        picture("search-name")
         rule.onNodeWithContentDescription("Close search").performClick()
 
         rule.onNodeWithText("Work").performTouchInput { swipeLeft() }
