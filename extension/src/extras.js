@@ -2,14 +2,14 @@
 import { makeMarkdownFiles, makeZip } from './export.js'
 import { getField, hasWords, searchWords } from '../shared/records.js'
 import { makeBackup } from './backup.js'
-import { h, showBox, showMessage } from './dom.js'
+import { h, labelled, showBox, showMessage } from './dom.js'
 import { getMeta, setMeta } from './storage.js'
 import { backupKey } from './sync.js'
+import { showTime } from './time.js'
 
 const DAY = 86400_000
 const BACKUP_EVERY = 7 * DAY
 
-export const showTime = time => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 const button = (text, onclick, extra = '') => h('button', { type: 'button', className: `text-button ${extra}`, onclick }, text)
 
 // Reminders. They show while the notes are open, not in the system.
@@ -31,14 +31,14 @@ const REPEATS = [['', 'Once'], ['day', 'Every day'], ['week', 'Every week'], ['m
 // onSet(time, repeat)
 export function askReminder(engine, id, onSet) {
   const now = remindTime(engine.get(id))
-  const repeat = h('select', { 'aria-label': 'Repeat' }, ...REPEATS.map(([value, name]) => h('option', { value }, name)))
+  const repeat = h('select', {}, ...REPEATS.map(([value, name]) => h('option', { value }, name)))
   repeat.value = (getField(engine.get(id), 'repeat') ?? '').split(':')[0]
   const set = async time => {
     close()
     await onSet(time, time && repeat.value === 'month' ? `month:${new Date(time).getDate()}` : time ? repeat.value : '')
     showMessage(time ? `Reminder: ${showTime(time)}` : 'Reminder removed')
   }
-  const field = h('input', { type: 'datetime-local', 'aria-label': 'Date and time', value: fieldTime(now || at(1, 9)) })
+  const field = h('input', { type: 'datetime-local', value: fieldTime(now || at(1, 9)) })
   const evening = at(0, 18)
   const close = showBox(h('form', {
     onsubmit: event => {
@@ -51,15 +51,15 @@ export function askReminder(engine, id, onSet) {
   },
   h('h2', {}, 'Remind me'),
   h('p', {}, now ? `Set for ${showTime(now)}.` : 'It shows on top of your notes, the next time they are open after that. One that repeats comes back after Done, and a checklist is unchecked then.'),
-  repeat,
+  labelled('Repeat', repeat),
   h('div', { className: 'actions choices' },
     evening > Date.now() && button('This evening', () => set(evening)),
     button('Tomorrow morning', () => set(at(1, 9))),
     button('In a week', () => set(at(7, 9)))),
-  field,
+  labelled('Date and time', field),
   h('div', { className: 'actions' },
     button('Cancel', () => close()),
-    now > 0 && button('Remove', () => set(0), 'danger'),
+    now > 0 && button('Remove', () => set(0)),
     h('button', { className: 'text-button primary' }, 'Set'))))
 }
 
@@ -76,7 +76,7 @@ export function askNote(names, onChoose) {
     list.replaceChildren(...found.map(name => h('li', {}, h('button', { type: 'button', onclick: () => choose(name) }, name))))
     return found
   }
-  const field = h('input', { type: 'text', 'aria-label': 'Find a note', placeholder: 'Find', autocomplete: 'off', oninput: () => show() })
+  const field = h('input', { type: 'text', autocomplete: 'off', oninput: () => show() })
   const close = showBox(h('form', {
     onsubmit: event => {
       event.preventDefault()
@@ -87,7 +87,7 @@ export function askNote(names, onChoose) {
     }
   },
   h('h2', {}, 'Link to a note'),
-  names.length > 0 ? field : h('p', {}, 'There is no other note with a title.'),
+  names.length > 0 ? labelled('Find a note', field) : h('p', {}, 'There is no other note with a title.'),
   list,
   h('div', { className: 'actions' }, button('Cancel', () => close()))))
   show()
@@ -114,7 +114,7 @@ export async function convertNote(engine, id, onChanged) {
 // names: [id, name] of the lists they can go to
 export function askMove(rows, names, onMove) {
   const boxes = rows.map(row => h('input', { type: 'checkbox', value: row.id }))
-  const target = h('select', { 'aria-label': 'Move to' }, h('option', { value: '' }, 'New list'), ...names.map(([id, name]) => h('option', { value: id }, name)))
+  const target = h('select', {}, h('option', { value: '' }, 'New list'), ...names.map(([id, name]) => h('option', { value: id }, name)))
   // The first list there is, not a new one
   target.selectedIndex = Math.min(1, names.length)
   const move = h('button', { className: 'text-button primary', disabled: true }, 'Move')
@@ -128,7 +128,7 @@ export function askMove(rows, names, onMove) {
   },
   h('h2', {}, 'Move rows'),
   h('ul', { className: 'versions picks' }, ...rows.map((row, i) => h('li', {}, h('label', {}, boxes[i], h('span', {}, getField(row, 'text')))))),
-  target,
+  labelled('Move to', target),
   h('div', { className: 'actions' }, button('Cancel', () => close()), move)))
 }
 

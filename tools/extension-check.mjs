@@ -108,6 +108,13 @@ async function openBrowser(name) {
       return {
         run,
         close: () => send('Target.closeTarget', { targetId }),
+        // With the mouse, not by script
+        async click(selector) {
+          const [x, y] = await run(`const box = $('${selector}').getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]`)
+          for (const type of ['mousePressed', 'mouseReleased']) {
+            await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, sessionId)
+          }
+        },
         async picture(file) {
           if (pictures) {
             const { data } = await send('Page.captureScreenshot', { format: 'png' }, sessionId)
@@ -449,7 +456,30 @@ try {
   // "All" means what is shown now, not when selecting began
   await several.run(chooseMenu('Menu', 'Select notes') + "button('saved').click(); await wait(100)")
   assert.deepEqual(await several.run("button('All', $('#selection')).click(); await wait(100); return [$('#selected').textContent, titles().length + ' selected', document.activeElement !== document.body]").then(([a, b, c]) => [a === b, c]), [true, true])
-  assert.equal(await several.run("$('#stop-selecting').click(); await wait(100); return document.activeElement.id"), 'menu')
+  assert.equal(await several.run("$('#stop-selecting').focus(); $('#stop-selecting').click(); await wait(100); return document.activeElement.id"), 'menu')
+  // The menu button closes its menu too, with real clicks
+  const seen = []
+  for (let i = 0; i < 3; i++) {
+    await several.click('#menu')
+    seen.push(await several.run("await wait(150); return [Boolean($('.menu')), $('#menu').ariaExpanded]"))
+  }
+  assert.deepEqual(seen, [[true, 'true'], [false, 'false'], [true, 'true']])
+  await several.run("$('.menu').hidePopover(); await wait(50)")
+  // Selecting begins on the first check box. What is deleted leaves the focus on the next one, "Undo" on what came back.
+  assert.equal(await several.run(chooseMenu('Menu', 'Select notes') + "return document.activeElement === $('.pick')"), true)
+  await several.run("$('#stop-selecting').click(); await wait(100)")
+  // The message goes on when the page it came up in is closed
+  assert.deepEqual(await several.run(`button('All', $('#chips')).click(); await wait(100); button('Two').focus(); button('Two').click(); await wait(100)
+    const place = titles().length; ${chooseMenu('More', 'Make it a note')} await until(() => $('#snackbar').textContent.startsWith('Now a note')); button('Back').click(); await wait(200)
+    const shown = $('#snackbar').getBoundingClientRect().height > 0; button('Undo').click(); await wait(300); return [shown, $('#snackbar').matches(':popover-open')]`), [true, false])
+  assert.deepEqual(await several.run(`button('Two').focus(); button('Two').click(); await wait(100); ${chooseMenu('More', 'Delete')} await until(() => !titles().includes('Two')); await wait(100)
+    const next = document.activeElement.closest('.note') !== null; button('Undo').click(); await until(() => titles().includes('Two')); await wait(100); return [next, document.activeElement.textContent]`), [true, 'Two'])
+  // Deleting for good says how many, in red, and nothing can be undone after it
+  await several.run(`button('Two').click(); await wait(100); ${chooseMenu('More', 'Delete')} await until(() => !titles().includes('Two')); ${chooseMenu('Menu', 'Bin')} [...document.querySelectorAll('.note')].find(note => note.textContent.includes('Two')).querySelector('.danger').click(); await wait(100)`)
+  await several.picture('question')
+  // The message from before stays behind the box
+  assert.equal(await several.run("return $('#question').contains($('#snackbar'))"), false)
+  assert.deepEqual(await several.run("const seen = [$('#question h2').textContent, $('#question .primary').matches('.danger')]; $('#question .primary').click(); await wait(300); return [...seen, $('#snackbar').matches(':popover-open'), document.activeElement !== document.body]"), ['Delete 1 note for good?', true, false, true])
   await several.close()
   // Beside the page: the panel shows the same page as a tab
   assert.equal(await a.runInBackground("chrome.sidePanel.getOptions({}).then(({ path }) => [{ name: 'path', shortcut: path }])").then(([[, path]]) => path.endsWith('app.html')), true)

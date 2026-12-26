@@ -7,7 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.annotation.PluralsRes
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -290,7 +289,7 @@ fun NotesScreens(
                     }
                 }
             }
-            SnackbarHost(host, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)))
+            SnackbarHost(host, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) { Banner(it) }
         }
     }
 }
@@ -420,20 +419,14 @@ private fun PasswordQuestion(onCancel: () -> Unit, onPassword: (String) -> Unit)
     var password by remember { mutableStateOf("") }
     val title = stringResource(R.string.password)
     Question(title, stringResource(R.string.password_text), stringResource(R.string.import_short), onCancel, { onPassword(password) }) {
-        androidx.compose.foundation.text.BasicTextField(
-            password,
-            { password = it },
-            Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant).padding(14.dp),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions { onPassword(password) },
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.onSurface),
+        LineField(
+            password, { password = it }, title,
+            KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done), KeyboardActions { onPassword(password) },
+            transformation = PasswordVisualTransformation(),
         )
     }
 }
 
 @Composable
 fun DeleteQuestion(@PluralsRes text: Int, count: Int, onCancel: () -> Unit, extra: String = "", onDelete: () -> Unit) =
-    Question(stringResource(R.string.delete_forever), "${pluralStringResource(text, count, count)} $extra".trim(), stringResource(R.string.delete), onCancel, onDelete)
+    Question(pluralStringResource(text, count, count), "${stringResource(R.string.delete_forever)} $extra".trim(), stringResource(R.string.delete), onCancel, onDelete, danger = true)

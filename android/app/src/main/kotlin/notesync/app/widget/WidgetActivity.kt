@@ -42,6 +42,7 @@ import notesync.app.R
 import notesync.app.data.Notes
 import notesync.app.ui.Caps
 import notesync.app.ui.NotesTheme
+import notesync.app.ui.lineBelow
 import notesync.app.ui.nameOf
 
 // Asks which note a widget shows. Android opens it when one is placed, and again with "Reconfigure" on a long press.
@@ -86,7 +87,7 @@ private fun WidgetChoice(notes: Notes, startLook: Look, onChoose: (String, Look)
         Row {
             for (choice in Look.entries) {
                 Box(Modifier.selectable(choice == look, role = Role.RadioButton) { look = choice }.heightIn(min = 48.dp).padding(end = 20.dp), Alignment.Center) {
-                    Caps(stringResource(choice.label), color = if (choice == look) colors.onSurface else colors.onSurfaceVariant)
+                    Caps(stringResource(choice.label), Modifier.lineBelow(choice == look), color = if (choice == look) colors.onSurface else colors.onSurfaceVariant)
                 }
             }
         }

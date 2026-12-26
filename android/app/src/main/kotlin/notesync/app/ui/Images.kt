@@ -175,7 +175,7 @@ fun ImageBox(notes: Notes, image: Record, readOnly: Boolean, scope: CoroutineSco
         Question(stringResource(R.string.remove_image), stringResource(R.string.remove_image_text), stringResource(R.string.remove), { askRemove = false }, {
             notes.update(image.id, "gone" to true)
             onClose()
-        })
+        }, danger = true)
         return
     }
     val save = {

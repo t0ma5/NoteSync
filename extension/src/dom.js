@@ -39,8 +39,19 @@ export function iconButton(name, label, onclick, className = 'icon') {
   return h('button', { type: 'button', className, title: label, 'aria-label': label, onclick }, icon(name))
 }
 
+// The menu that is open, and the button that was pressed while its menu was open
+let shownMenu = null
+let pressed = null
+document.addEventListener('pointerdown', event => { pressed = shownMenu?.button.contains(event.target) ? shownMenu.button : null }, true)
+document.addEventListener('keydown', () => { pressed = null }, true)
+
 // items: [label, action, checked?] or null for a divider
 export function openMenu(button, items) {
+  // The press on the button has closed its menu already, the click must not open it again
+  if (pressed === button) {
+    pressed = null
+    return
+  }
   const menu = h('div', { className: 'menu', popover: 'auto', role: 'menu' })
   for (const item of items.filter((entry, i) => entry !== false && !(entry === null && i === 0))) {
     if (item === null) {
@@ -58,17 +69,27 @@ export function openMenu(button, items) {
       }
     }, label))
   }
+  menu.addEventListener('beforetoggle', event => {
+    const opens = event.newState === 'open'
+    if (opens) {
+      shownMenu = { menu, button }
+    } else if (shownMenu?.menu === menu) {
+      shownMenu = null
+    }
+    button.setAttribute('aria-expanded', String(shownMenu?.button === button))
+  })
   menu.addEventListener('toggle', event => {
     if (event.newState === 'closed') {
       menu.remove()
     }
   })
   menu.addEventListener('keydown', event => {
-    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
-    if (step) {
+    const buttons = [...menu.querySelectorAll('button')]
+    const at = buttons.indexOf(document.activeElement)
+    const next = { ArrowDown: (at + 1) % buttons.length, ArrowUp: at - 1, Home: 0, End: -1 }[event.key]
+    if (next !== undefined) {
       event.preventDefault()
-      const buttons = [...menu.querySelectorAll('button')]
-      buttons.at((buttons.indexOf(document.activeElement) + step) % buttons.length).focus()
+      buttons.at(next).focus()
     }
   })
   // Inside an open dialog the menu has to belong to it, everything else can't be clicked
@@ -85,15 +106,24 @@ export function openMenu(button, items) {
 // Shows content in the box for questions; returns what closes it
 export function showBox(...content) {
   const dialog = document.getElementById('question')
+  const hadMessage = dialog.contains(bar)
   dialog.replaceChildren(...content)
   if (!dialog.open) {
     dialog.showModal()
   }
+  // One from before stays behind the box: in front it could cover the buttons
+  if (hadMessage) {
+    placeMessage()
+  }
   return () => dialog.close()
 }
 
-// Resolves to the typed text (or true without an input), or null when cancelled
-export function ask({ title, text, action, input }) {
+// A field with its label above it
+export const labelled = (label, field) => h('label', { className: 'form' }, h('span', {}, label), field)
+
+// Resolves to the typed text (or true without an input), or null when cancelled. label: what to type.
+// danger: something is lost for good.
+export function ask({ title, text, action, input, label, danger }) {
   const dialog = document.getElementById('question')
   return new Promise(resolve => {
     // Answers at once: the close event can come late, even after the next question was opened
@@ -103,7 +133,7 @@ export function ask({ title, text, action, input }) {
       resolve(result)
     }
     const closed = () => dialog.open || finish(null)
-    const field = input && h('input', { type: input, 'aria-label': title, autocomplete: 'off' })
+    const field = input && h('input', { type: input, autocomplete: 'off' })
     dialog.replaceChildren(h('form', {
       method: 'dialog',
       onsubmit: event => {
@@ -113,10 +143,10 @@ export function ask({ title, text, action, input }) {
     },
     h('h2', {}, title),
     h('p', {}, text),
-    field,
+    field && labelled(label, field),
     h('div', { className: 'actions' },
       h('button', { type: 'button', className: 'text-button', onclick: () => finish(null) }, 'Cancel'),
-      h('button', { className: 'text-button primary' }, action))))
+      h('button', { className: `text-button primary ${danger ? 'danger' : ''}` }, action))))
     dialog.addEventListener('close', closed)
     dialog.showModal()
   })
@@ -125,27 +155,62 @@ export function ask({ title, text, action, input }) {
 // Kept here, because it moves into an open dialog and is dropped when that one is filled again
 const bar = document.getElementById('snackbar')
 let snackbarTimer
+let isShown = false
+let hold = () => {}
+let goOn = () => {}
+// Only a mouse can rest on it. A finger never "leaves", and the message would stay for ever.
+bar.addEventListener('pointerenter', event => event.pointerType === 'mouse' && hold())
+bar.addEventListener('pointerleave', event => event.pointerType === 'mouse' && goOn())
+bar.addEventListener('focusin', () => hold())
+bar.addEventListener('focusout', () => goOn())
+
+// Call it too when what "Undo" would bring back is gone for good
+export function clearMessage() {
+  clearTimeout(snackbarTimer)
+  isShown = false
+  if (bar.isConnected && bar.matches(':popover-open')) {
+    bar.hidePopover()
+  }
+}
+
+// Inside the dialog that is on top, or it could not be clicked. They are in this order in the page.
+export function placeMessage() {
+  if (!isShown) {
+    return
+  }
+  const parent = [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body
+  parent.append(bar)
+  if (!bar.matches(':popover-open')) {
+    bar.showPopover()
+  }
+}
+
+// The dialog goes, the message and its "Undo" stay for the rest of their time
+document.addEventListener('close', event => (event.target.contains(bar) || !bar.isConnected) && placeMessage(), true)
+
 export function showMessage(text, undo) {
+  clearMessage()
   bar.replaceChildren(h('span', {}, text))
   if (undo) {
     bar.append(h('button', {
       type: 'button',
       onclick: () => {
-        bar.hidePopover()
+        clearMessage()
         undo()
       }
     }, 'Undo'))
   }
   bar.popover = 'manual'
-  // Again to the front, above a dialog that was opened after the last message
-  if (bar.isConnected && bar.matches(':popover-open')) {
-    bar.hidePopover()
+  isShown = true
+  placeMessage()
+  const wait = () => {
+    clearTimeout(snackbarTimer)
+    snackbarTimer = setTimeout(clearMessage, undo ? 5000 : 4000)
   }
-  const parent = document.querySelector('dialog[open]') ?? document.body
-  parent.append(bar)
-  bar.showPopover()
-  clearTimeout(snackbarTimer)
-  snackbarTimer = setTimeout(() => bar.matches(':popover-open') && bar.hidePopover(), undo ? 5000 : 4000)
+  // Nobody loses "Undo" while on the way to it
+  hold = () => clearTimeout(snackbarTimer)
+  goOn = () => isShown && wait()
+  wait()
 }
 
 // Drag and drop inside one container. Items carry data-id and data-group; they only move within their group.

@@ -58,14 +58,14 @@
 
     <string name="cancel">Cancel</string>
     <string name="undo">Undo</string>
-    <string name="delete_forever">Delete for good?</string>
+    <string name="delete_forever">This can’t be undone.</string>
     <plurals name="delete_many">
-        <item quantity="one">%1$d note will be gone for good.</item>
-        <item quantity="other">%1$d notes will be gone for good.</item>
+        <item quantity="one">Delete %1$d note for good?</item>
+        <item quantity="other">Delete %1$d notes for good?</item>
     </plurals>
     <plurals name="delete_rows">
-        <item quantity="one">%1$d row will be gone for good.</item>
-        <item quantity="other">%1$d rows will be gone for good.</item>
+        <item quantity="one">Delete %1$d row for good?</item>
+        <item quantity="other">Delete %1$d rows for good?</item>
     </plurals>
     <string name="moved_to_bin">Moved to the bin</string>
     <string name="row_deleted">Row deleted</string>

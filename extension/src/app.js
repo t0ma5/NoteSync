@@ -1,8 +1,9 @@
 import { cleanImages } from '../shared/images.js'
 import { compareOrder, getField, hasWords, linesWith, linkName, marksIn, newId, orderBetween, rowsIn, searchWords, tagsIn } from '../shared/records.js'
 import { importBackup, LOCKED, needsPassword, openTomatoBackup } from './backup.js'
-import { ask, h, icon, iconButton, makeSortable, openMenu, showMessage } from './dom.js'
-import { askMove, askNote, askReminder, backupIfDue, convertNote, isDue, remindTime, showTime, showVersions } from './extras.js'
+import { ask, clearMessage, h, icon, iconButton, makeSortable, openMenu, placeMessage, showMessage } from './dom.js'
+import { askMove, askNote, askReminder, backupIfDue, convertNote, isDue, remindTime, showVersions } from './extras.js'
+import { showTime } from './time.js'
 import { importMarkdown, isMarkdown } from './import.js'
 import { renderMarkdown, setTask } from './markdown.js'
 import { addImages, forgetImages, isImage, showImages } from './pictures.js'
@@ -139,18 +140,39 @@ async function deleteRow(row) {
   })
 }
 
+function moreButton(id) {
+  const more = iconButton('menu', 'More', () => openMenu(more, noteMenu(id)))
+  more.ariaHasPopup = 'menu'
+  more.ariaExpanded = 'false'
+  return more
+}
+
 async function moveToBin(id) {
   await change(id, { trashed: Date.now() })
-  showMessage('Moved to the bin', () => change(id, { trashed: 0 }))
+  showMessage('Moved to the bin', async () => {
+    await change(id, { trashed: 0 })
+    focusNote(id)
+  })
+}
+
+// "Undo" leads to what came back
+function focusNote(id) {
+  refreshNow()
+  if (!document.querySelector('dialog[open]')) {
+    list.querySelector(`[data-key="note-${id}"]`)?.focus()
+  }
 }
 
 async function deleteForGood(notes) {
-  const text = notes.length === 1 ? `“${titleOf(notes[0]) || 'Untitled'}” will be gone for good.` : `${notes.length} notes will be gone for good.`
+  const title = notes.length === 1 ? 'Delete 1 note for good?' : `Delete ${notes.length} notes for good?`
+  const text = notes.length === 1 ? `“${nameOf(notes[0])}” can’t be brought back.` : 'They can’t be brought back.'
   const others = notes.some(note => engine.isShared(note.id)) ? ' Shared notes stay with the others.' : ''
-  if (await ask({ title: 'Delete for good?', text: text + others, action: 'Delete' })) {
+  if (await ask({ title, text: text + others, action: 'Delete', danger: true })) {
     for (const note of notes) {
       await engine.delete(note.id)
     }
+    // It may offer to undo what is gone now
+    clearMessage()
     refresh()
   }
 }
@@ -176,6 +198,9 @@ function toggleSelected(id) {
   select(ids)
 }
 
+// Selecting has begun: the first check box gets the focus once it is there
+let isFirstDue = false
+
 function renderSelection() {
   const notes = selected ? visibleNotes() : []
   if (selected) {
@@ -197,6 +222,7 @@ function renderSelection() {
   $('heading').parentElement.hidden = Boolean(selected)
   if (isSwitched && (selected || hadFocus)) {
     $(selected ? 'stop-selecting' : 'menu').focus()
+    isFirstDue = Boolean(selected)
   }
   if (!selected) {
     bar.replaceChildren()
@@ -218,9 +244,9 @@ function renderSelection() {
       select(null)
       showMessage(ids.length === 1 ? 'Moved to the bin' : `${ids.length} notes moved to the bin`, async () => {
         await engine.updateAll(ids, { trashed: 0 })
-        refresh()
+        focusNote(ids[0])
       })
-    }, 'danger'))
+    }))
   if (focused) {
     [...bar.querySelectorAll('button')].find(button => button.textContent === focused && !button.disabled)?.focus()
   }
@@ -229,7 +255,7 @@ function renderSelection() {
 const readTags = text => [...new Set(text.split(',').map(tag => tag.trim().replace(/^#/, '')).filter(Boolean))]
 
 async function tagSelected(ids) {
-  const text = await ask({ title: 'Add tags', text: 'With commas between them. Notes that are read only stay as they are.', action: 'Add', input: 'text' })
+  const text = await ask({ title: 'Add tags', text: 'With commas between them. Notes that are read only stay as they are.', action: 'Add', input: 'text', label: 'Tags' })
   const tags = readTags(text ?? '')
   if (tags.length > 0) {
     await engine.addTags(ids, tags)
@@ -472,6 +498,7 @@ const shownEntries = new Map()
 function renderList() {
   const notes = visibleNotes()
   const focused = document.activeElement?.dataset?.key
+  const place = [...list.children].findIndex(entry => entry.contains(document.activeElement))
   const wanted = notes.map(note => {
     const looks = JSON.stringify([showBin, selected && selected.has(note.id), searchWords(search.value), isDue(note), imagesOf(note.id).length, note.f, rowsOf(note.id).map(row => [row.id, row.f])])
     const shown = shownEntries.get(note.id)
@@ -493,8 +520,10 @@ function renderList() {
   }
   if (wanted.length !== list.children.length || wanted.some((entry, i) => list.children[i] !== entry)) {
     list.replaceChildren(...wanted)
-    if (focused && document.activeElement === document.body) {
-      list.querySelector(`[data-key="${focused}"]`)?.focus()
+    if (place >= 0 && document.activeElement === document.body) {
+      // If it is gone, to the one that took its place
+      const next = (focused && list.querySelector(`[data-key="${focused}"]`)) ?? wanted[Math.min(place, wanted.length - 1)].querySelector('button:enabled') ?? $('menu')
+      next.focus()
     }
   }
   list.querySelectorAll('.note > .markdown').forEach(text => text.classList.toggle('cut', text.scrollHeight > text.clientHeight))
@@ -649,7 +678,7 @@ function openEditor(id, isNew = false) {
     h('div', { className: 'bar' },
       iconButton('back', 'Back', goBack), h('span', { className: 'space' }),
       type === 'text' && open.view, open.pin,
-      iconButton('menu', 'More', event => openMenu(event.currentTarget, noteMenu(id)))),
+      moreButton(id)),
     content)
   renderEditor()
   if (!open) {
@@ -657,6 +686,7 @@ function openEditor(id, isNew = false) {
     return
   }
   editor.showModal()
+  placeMessage()
   if (isNew) {
     open.title.focus()
   } else {
@@ -894,7 +924,7 @@ function noteMenu(id) {
       refresh()
     }],
     done.length > 0 && !readOnly && ['Delete done rows', async () => {
-      if (await ask({ title: 'Delete done rows?', text: `${done.length} ${done.length === 1 ? 'row' : 'rows'} will be gone for good.`, action: 'Delete' })) {
+      if (await ask({ title: `Delete ${done.length} ${done.length === 1 ? 'row' : 'rows'} for good?`, text: `${done.length === 1 ? 'It' : 'They'} can’t be brought back.`, action: 'Delete', danger: true })) {
         await engine.updateAll(done.map(row => row.id), { gone: true })
         refresh()
       }
@@ -1069,7 +1099,7 @@ const countNotes = count => `${count} ${count === 1 ? 'note' : 'notes'} imported
 async function readBackup(file) {
   let text = await file.text()
   if (needsPassword(text)) {
-    const password = await ask({ title: 'Password', text: 'This backup is encrypted. Type its password.', action: 'Import', input: 'password' })
+    const password = await ask({ title: 'Password', text: 'This backup is encrypted. Type its password.', action: 'Import', input: 'password', label: 'Password' })
     if (password === null) {
       return
     }
@@ -1081,7 +1111,7 @@ async function readBackup(file) {
   }
   let count = await importBackup(engine, text, await backupKey())
   while (count === LOCKED) {
-    const code = await ask({ title: 'Pairing code', text: 'This backup is encrypted with another pairing code than the one here. Paste that code.', action: 'Import', input: 'text' })
+    const code = await ask({ title: 'Pairing code', text: 'This backup is encrypted with another pairing code than the one here. Paste that code.', action: 'Import', input: 'text', label: 'Pairing code' })
     if (code === null) {
       return
     }
@@ -1156,6 +1186,10 @@ function refreshNow() {
   renderReminders()
   renderSelection()
   renderList()
+  if (isFirstDue) {
+    isFirstDue = false
+    list.querySelector('.pick')?.focus()
+  }
   if (open && editor.open) {
     renderEditor()
   }

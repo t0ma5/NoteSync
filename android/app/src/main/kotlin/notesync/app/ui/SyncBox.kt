@@ -9,11 +9,9 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.annotation.StringRes
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
@@ -38,13 +36,12 @@ import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import notesync.app.NotesApp
@@ -68,7 +65,7 @@ fun stateOf(sync: Sync): String? = when {
 
 @Composable
 fun describe(status: SyncStatus): String {
-    val time = status.time?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
+    val time = status.time?.let { formatTime(it) }
     val problem = when (status.problem) {
         Problem.OFFLINE -> R.string.sync_offline
         Problem.REFUSED -> R.string.sync_refused
@@ -212,14 +209,15 @@ private fun CodeBox(
     ) {
         val ofWindow = LocalAutofillManager.current
         SideEffect { autofill = ofWindow }
-        PlainField(
+        LineField(
             code, { code = it }, stringResource(label),
+            KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password), KeyboardActions.Default,
             // Password managers offer the code where they see a field for a password
-            (if (isPairing) Modifier.semantics { contentType = ContentType.Password } else Modifier).fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant).padding(14.dp),
-            stringResource(label), MaterialTheme.typography.bodyMedium, singleLine = true,
-            keyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+            if (isPairing) Modifier.semantics { contentType = ContentType.Password } else Modifier,
+            // l, 1 and I look different there
+            MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            problem?.let { stringResource(it) },
         )
-        problem?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -338,6 +336,7 @@ fun PeopleBox(notes: Notes, sync: Sync, scope: CoroutineScope, messages: Message
                     removeId = null
                 }
             },
+            danger = true,
         )
         isAdding -> AddPersonBox({ isAdding = false }) { name ->
             isAdding = false
@@ -366,11 +365,6 @@ private fun AddPersonBox(onCancel: () -> Unit, onAdd: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     val add = { if (name.isNotBlank()) onAdd(name.trim()) }
     Question(stringResource(R.string.add_person), stringResource(R.string.add_person_text), stringResource(R.string.add), onCancel, add) {
-        PlainField(
-            name, { name = it }, stringResource(R.string.name),
-            Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant).padding(14.dp),
-            stringResource(R.string.name), singleLine = true,
-            keyboard = KeyboardOptions(KeyboardCapitalization.Words, imeAction = ImeAction.Done), actions = KeyboardActions { add() },
-        )
+        LineField(name, { name = it }, stringResource(R.string.name), KeyboardOptions(KeyboardCapitalization.Words, imeAction = ImeAction.Done), KeyboardActions { add() })
     }
 }

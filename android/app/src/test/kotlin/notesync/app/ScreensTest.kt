@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -40,6 +41,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Duration
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -62,6 +65,7 @@ import notesync.app.ui.NotesScreens
 import notesync.app.ui.NotesTheme
 import notesync.app.ui.SettingsPage
 import notesync.app.ui.SyncBox
+import notesync.app.ui.formatTime
 import notesync.app.widget.TapActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -121,31 +125,31 @@ class ScreensTest {
         assertEquals(6, rule.runOnIdle { importBackup(notes, DEMO) })
         picture("readme-list")
         rule.onNodeWithText("Shopping").performClick()
-        rule.onNodeWithText("DONE (2)").assertIsDisplayed()
+        rule.onNodeWithText("Done (2)").assertIsDisplayed()
         picture("readme-checklist")
         rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("Weekend in the north").performClick()
-        rule.onNodeWithText("EDIT").assertIsDisplayed()
+        rule.onNodeWithText("Edit").assertIsDisplayed()
         picture("readme-text")
     }
 
     @Test
     fun `a new checklist`() {
-        rule.onNodeWithText("NO NOTES YET").assertIsDisplayed()
+        rule.onNodeWithText("No notes yet").assertIsDisplayed()
         picture("empty")
-        rule.onNodeWithText("NEW CHECKLIST").performClick()
+        rule.onNodeWithText("New checklist").performClick()
         rule.onNodeWithContentDescription("Title").performTextInput("Shopping")
         rule.onNodeWithContentDescription("Add a row").performTextInput("Milk")
         rule.onNode(hasSetTextAction() and hasText("Milk")).performImeAction()
         rule.onNodeWithContentDescription("Add a row").performTextInput("Bread\nEggs\n")
         rule.onNodeWithContentDescription("Milk").performClick()
-        rule.onNodeWithText("DONE (1)").assertIsDisplayed()
+        rule.onNodeWithText("Done (1)").assertIsDisplayed()
         // Neither of these is confirmed before going back
         rule.onNodeWithContentDescription("Add a row").performTextInput("Butter")
         rule.onNodeWithContentDescription("Tags, with commas").performTextInput("home, #food")
         picture("checklist")
         rule.onNodeWithContentDescription("Back").performClick()
-        rule.onNodeWithText("3 OPEN").assertIsDisplayed()
+        rule.onNodeWithText("3 open").assertIsDisplayed()
         val id = notes.list().single().id
         assertEquals(listOf("Milk", "Bread", "Eggs", "Butter"), notes.rows(id).map { it.text("text") })
         assertEquals(listOf("food", "home"), notes.tags())
@@ -155,9 +159,9 @@ class ScreensTest {
 
     @Test
     fun `a new note left empty is not kept`() {
-        rule.onNodeWithText("NEW CHECKLIST").performClick()
+        rule.onNodeWithText("New checklist").performClick()
         rule.onNodeWithContentDescription("Back").performClick()
-        rule.onNodeWithText("NO NOTES YET").assertIsDisplayed()
+        rule.onNodeWithText("No notes yet").assertIsDisplayed()
     }
 
     @Test
@@ -171,9 +175,9 @@ class ScreensTest {
         rule.onNode(hasContentDescription("Bread")).performClick()
         rule.waitForIdle()
         assertTrue(notes.rows(notes.list().first().id).all { it.flag("done") })
-        rule.onNodeWithText("WORK").performClick()
+        rule.onNodeWithText("work").performClick()
         rule.onNodeWithText("Shopping").assertDoesNotExist()
-        rule.onNodeWithText("ALL").performClick()
+        rule.onNodeWithText("All").performClick()
         rule.onNodeWithContentDescription("Search").performClick()
         rule.onNode(hasSetTextAction() and hasContentDescription("Search")).performTextInput("umbrella PLAN")
         rule.onNodeWithText("Bring an umbrella").assertIsDisplayed()
@@ -192,10 +196,11 @@ class ScreensTest {
         picture("menu")
         rule.onNodeWithText("Bin").performClick()
         picture("bin")
-        rule.onNodeWithText("DELETE").performClick()
+        rule.onNodeWithText("Delete").performClick()
+        rule.onNodeWithText("Delete 1 note for good?").assertIsDisplayed()
         picture("question")
-        rule.onAllNodesWithText("DELETE").onLast().performClick()
-        rule.onNodeWithText("THE BIN IS EMPTY").assertIsDisplayed()
+        rule.onAllNodesWithText("Delete").onLast().performClick()
+        rule.onNodeWithText("The bin is empty").assertIsDisplayed()
         rule.onNodeWithText("Undo").assertDoesNotExist()
         rule.onNodeWithContentDescription("Back").performClick()
         openSetting("Light theme")
@@ -215,10 +220,10 @@ class ScreensTest {
         fill()
         rule.onNodeWithText("Trip to Tampere").performClick()
         picture("text")
-        rule.onNodeWithText("EDIT").performClick()
+        rule.onNodeWithText("Edit").performClick()
         rule.onNode(hasSetTextAction() and hasText("# Plan", substring = true)).performTextInput("New ")
         picture("text-edit")
-        rule.onNodeWithText("VIEW").performClick()
+        rule.onNodeWithText("View").performClick()
         rule.waitForIdle()
         assertTrue(notes.list().single { it.text("title") == "Trip to Tampere" }.text("body").contains("New "))
     }
@@ -250,18 +255,18 @@ class ScreensTest {
         // Nothing listens there
         rule.runOnIdle { MainScope().launch { app.sync!!.connect(makeCode("http://localhost:9")) } }
         rule.waitUntil(10_000) { app.sync!!.status.problem == Problem.OFFLINE }
-        rule.onNodeWithText("OFFLINE").assertIsDisplayed()
+        rule.onNodeWithText("Offline").assertIsDisplayed()
         openSetting("Sync")
         // In the settings, and in the window above them
         rule.onAllNodesWithText("The server can’t be reached. Changes wait here.").assertCountEquals(2)
         picture("sync-offline")
-        rule.onNodeWithText("DISCONNECT").performClick()
+        rule.onNodeWithText("Disconnect").performClick()
         rule.onNodeWithText("Disconnect?").assertIsDisplayed()
-        rule.onNodeWithText("DISCONNECT").performClick()
+        rule.onNodeWithText("Disconnect").performClick()
         rule.waitUntil { !app.sync!!.isLinked }
         rule.onNodeWithText("Not connected. The notes are only on this phone.").assertIsDisplayed()
         rule.onNodeWithContentDescription("Back").performClick()
-        rule.onNodeWithText("OFFLINE").assertDoesNotExist()
+        rule.onNodeWithText("Offline").assertDoesNotExist()
         assertEquals(6, notes.list().size)
         assertEquals(null, app.code)
     }
@@ -278,7 +283,7 @@ class ScreensTest {
         rule.onNodeWithText("Share this note?").assertIsDisplayed()
         picture("share-question")
         // Not without the server: another device may have written into the note, and that has to be here first
-        rule.onNodeWithText("SHARE").performClick()
+        rule.onNodeWithText("Share").performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Not shared: the server can’t be reached").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Share this note?").assertDoesNotExist()
         assertTrue(notes.shares().isEmpty())
@@ -294,14 +299,14 @@ class ScreensTest {
         rule.onNodeWithText("Work").performClick()
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Share").performClick()
-        rule.onNodeWithText("SHARE").performClick()
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("COPY CODE").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Share").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Copy code").fetchSemanticsNodes().isNotEmpty() }
         picture("share-code")
-        rule.onNodeWithText("CLOSE").performClick()
+        rule.onNodeWithText("Close").performClick()
         // Still open, although it has a new id
         rule.onNodeWithText("Half typed").assertIsDisplayed()
         rule.onNodeWithContentDescription("Back").performClick()
-        rule.onNodeWithText("SHARED · 5 OPEN").assertIsDisplayed()
+        rule.onNodeWithText("Shared · 5 open").assertIsDisplayed()
         picture("shared")
         assertEquals(6, notes.list().size)
         rule.waitUntil(5_000) { Database(app).use { it.load() }.toSet() == notes.allEntries().toSet() }
@@ -338,16 +343,16 @@ class ScreensTest {
         rule.waitUntil(10_000) { rule.onAllNodes(hasContentDescription("Image")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Image").assertIsDisplayed()
         picture("image-open")
-        rule.onNodeWithText("CLOSE").performClick()
+        rule.onNodeWithText("Close").performClick()
         rule.onNodeWithContentDescription("Back").performClick()
-        rule.onNodeWithText("1 IMAGE").assertIsDisplayed()
+        rule.onNodeWithText("1 image").assertIsDisplayed()
         picture("image-list")
         rule.onNodeWithText("Image").performClick()
         rule.waitUntil(10_000) { rule.onAllNodes(picture).fetchSemanticsNodes().isNotEmpty() }
         rule.onNode(picture).performClick()
-        rule.onNodeWithText("REMOVE").performClick()
+        rule.onNodeWithText("Remove").performClick()
         rule.onNodeWithText("Remove this image?").assertIsDisplayed()
-        rule.onNodeWithText("REMOVE").performClick()
+        rule.onNodeWithText("Remove").performClick()
         rule.waitForIdle()
         assertTrue(notes.imagesOf(note).isEmpty())
     }
@@ -356,7 +361,7 @@ class ScreensTest {
     fun `a link leads to the other note and back`() {
         fill()
         rule.onNodeWithText("Trip to Tampere").performClick()
-        rule.onNodeWithText("EDIT").performClick()
+        rule.onNodeWithText("Edit").performClick()
         rule.onNode(hasSetTextAction() and hasText("# Plan", substring = true)).performTextInput("[")
         rule.onNode(hasSetTextAction() and hasText("# Plan", substring = true)).performTextInput("[")
         rule.onNodeWithText("Link to a note").assertIsDisplayed()
@@ -367,14 +372,14 @@ class ScreensTest {
         assertTrue(trip.text("body"), "[[Work]]" in trip.text("body"))
         // By itself, so a tap in the middle of the line hits it
         rule.runOnIdle { notes.update(trip.id, "body" to "[[Work]]") }
-        rule.onNodeWithText("VIEW").performClick()
+        rule.onNodeWithText("View").performClick()
         rule.onNode(hasText("Work") and !hasSetTextAction()).performTouchInput { click(Offset(10f, centerY)) }
         rule.onNodeWithText("Call Mika").assertIsDisplayed()
-        rule.onNodeWithText("LINKED FROM").assertIsDisplayed()
+        rule.onNodeWithText("Linked from").assertIsDisplayed()
         picture("linked-from")
         rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("Trip to Tampere").assertIsDisplayed()
-        rule.onNodeWithText("EDIT").assertIsDisplayed()
+        rule.onNodeWithText("Edit").assertIsDisplayed()
         rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithContentDescription("New note").assertIsDisplayed()
     }
@@ -395,7 +400,7 @@ class ScreensTest {
         rule.runOnIdle { app.lock.comeBack(SystemClock.elapsedRealtime() + 1_000) }
         assertEquals(false, app.lock.isLocked)
         rule.runOnIdle { app.lock.comeBack(SystemClock.elapsedRealtime() + 61_000) }
-        rule.onNodeWithText("LOCKED").assertIsDisplayed()
+        rule.onNodeWithText("Locked").assertIsDisplayed()
         rule.onNodeWithText("Call Mika").assertDoesNotExist()
         picture("locked")
         rule.runOnIdle { app.lock.unlock() }
@@ -411,7 +416,14 @@ class ScreensTest {
     private fun openSetting(name: String) {
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Settings").performClick()
-        rule.onNodeWithText(name).performScrollTo().performClick()
+        // Not the title of its group, which can be the same word
+        rule.onNode(hasText(name) and hasClickAction()).performScrollTo().performClick()
+    }
+
+    @Test
+    fun `dates are written the same everywhere`() {
+        val time = LocalDateTime.of(2025, 11, 21, 14, 5).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        assertEquals("21 Nov 2025 · 14:05", formatTime(time))
     }
 
     @Test
@@ -435,18 +447,18 @@ class ScreensTest {
         fill()
         rule.onNodeWithText("Work").performClick()
         openMenu("Remind me")
-        rule.onNodeWithText("TOMORROW MORNING").assertIsDisplayed()
+        rule.onNodeWithText("Tomorrow morning").assertIsDisplayed()
         picture("remind")
-        rule.onNodeWithText("TOMORROW MORNING").performClick()
+        rule.onNodeWithText("Tomorrow morning").performClick()
         val work = notes.list().first { it.text("title") == "Work" }.id
         assertTrue(notes.get(work)!!.number("remind") > System.currentTimeMillis())
         rule.onNodeWithContentDescription("Back").performClick()
-        rule.onNodeWithText("REMINDER ·", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Reminder ·", substring = true).assertDoesNotExist()
         rule.runOnIdle { notes.update(work, "remind" to 1_700_000_000_000) }
-        rule.onNodeWithText("REMINDER ·", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Reminder ·", substring = true).assertIsDisplayed()
         picture("reminder")
-        rule.onNodeWithText("DONE").performClick()
-        rule.onNodeWithText("REMINDER ·", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Done").performClick()
+        rule.onNodeWithText("Reminder ·", substring = true).assertDoesNotExist()
         assertEquals(0, notes.get(work)!!.number("remind"))
     }
 
@@ -460,7 +472,7 @@ class ScreensTest {
         rule.onNodeWithText("Until", substring = true).assertIsDisplayed()
         picture("versions")
         rule.onNodeWithText("Until", substring = true).performClick()
-        rule.onNodeWithText("RESTORE").performClick()
+        rule.onNodeWithText("Restore").performClick()
         rule.waitForIdle()
         assertEquals(trip.text("body"), notes.get(trip.id)!!.text("body"))
     }
@@ -487,7 +499,7 @@ class ScreensTest {
         rule.onNodeWithText("Party #Fun").assertIsDisplayed()
         rule.onNodeWithText("Work").assertDoesNotExist()
         rule.onNodeWithContentDescription("Close search").performClick()
-        rule.onNodeWithText("FUN").performClick()
+        rule.onNodeWithText("Fun").performClick()
         rule.onNodeWithText("Party #Fun").assertIsDisplayed()
         rule.onNodeWithText("Trip to Tampere").assertDoesNotExist()
         assertEquals(1, notes.tags().count { it.equals("fun", ignoreCase = true) })
@@ -498,28 +510,28 @@ class ScreensTest {
         fill()
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Select notes").performClick()
-        rule.onNodeWithText("0 SELECTED").assertIsDisplayed()
+        rule.onNodeWithText("0 selected").assertIsDisplayed()
         rule.onNodeWithText("Work").performClick()
         rule.onNodeWithText("Cups").performClick()
-        rule.onNodeWithText("2 SELECTED").assertIsDisplayed()
+        rule.onNodeWithText("2 selected").assertIsDisplayed()
         picture("select")
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Pin").performClick()
         rule.waitForIdle()
         assertTrue(listOf("Work", "Cups").all { notes.findByTitle(it)!!.flag("pinned") })
-        rule.onNodeWithText("TRAVEL").performClick()
+        rule.onNodeWithText("travel").performClick()
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Select notes").assertDoesNotExist()
         rule.onNodeWithText("Bin").performClick()
         rule.onNodeWithContentDescription("Back").performClick()
-        rule.onNodeWithText("ALL").performClick()
+        rule.onNodeWithText("All").performClick()
         val count = notes.list().size
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Select notes").performClick()
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Select all").performClick()
-        rule.onNodeWithText("$count SELECTED").assertIsDisplayed()
-        rule.onNodeWithText("DELETE").performClick()
+        rule.onNodeWithText("$count selected").assertIsDisplayed()
+        rule.onNodeWithText("Delete").performClick()
         rule.waitUntil { notes.bin().size == count }
         rule.onNodeWithText("Undo").performClick()
         rule.waitUntil { notes.list().size == count }
@@ -534,7 +546,7 @@ class ScreensTest {
         rule.onNodeWithText("Move rows").performClick()
         rule.onAllNodesWithText("Call Mika").onLast().performClick()
         picture("move-rows")
-        rule.onNodeWithText("NEXT").performClick()
+        rule.onNodeWithText("Next").performClick()
         picture("move-where")
         rule.onNodeWithText("Shopping").performClick()
         rule.waitForIdle()
@@ -556,7 +568,7 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Move rows").performClick()
         rule.onAllNodesWithText("Only one").onLast().performClick()
-        rule.onNodeWithText("NEXT").performClick()
+        rule.onNodeWithText("Next").performClick()
         rule.onNodeWithText("Later").performClick()
         rule.onNodeWithContentDescription("Back").performClick()
         rule.waitForIdle()
@@ -597,7 +609,7 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Menu").performClick()
         picture("menu-note")
         rule.onNodeWithText("Make it a note").performClick()
-        rule.onNodeWithText("EDIT").assertIsDisplayed()
+        rule.onNodeWithText("Edit").assertIsDisplayed()
         rule.onNodeWithContentDescription("Half typed").assertIsDisplayed()
         picture("now-a-note")
         rule.onNodeWithText("Undo").performClick()
@@ -628,7 +640,7 @@ class ScreensTest {
         rule.onNodeWithText("Checklist").performClick()
         rule.onNodeWithContentDescription("Title").performTextInput("- Flour\n- [x] Sugar")
         rule.onNodeWithText("Flour").assertIsDisplayed()
-        rule.onNodeWithText("DONE (1)").assertIsDisplayed()
+        rule.onNodeWithText("Done (1)").assertIsDisplayed()
         rule.onNodeWithContentDescription("Back").performClick()
 
         val marked = Intent(Intent.ACTION_PROCESS_TEXT).setClass(app, SaveActivity::class.java).putExtra(Intent.EXTRA_PROCESS_TEXT, " Marked words ")
@@ -684,7 +696,7 @@ class ScreensTest {
     fun `the people of the admin`() {
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Settings").performClick()
-        rule.onNodeWithText("Sync").assertIsDisplayed()
+        rule.onNode(hasText("Sync") and hasClickAction()).assertIsDisplayed()
         rule.onNodeWithText("People").assertDoesNotExist()
         rule.runOnIdle {
             app.code = makeCode("http://localhost:9")
@@ -700,13 +712,13 @@ class ScreensTest {
         openSetting("People")
         rule.onNodeWithText("Mika").assertIsDisplayed()
         picture("people")
-        rule.onAllNodesWithText("CODE").onFirst().performClick()
-        rule.onNodeWithText("COPY CODE").assertIsDisplayed()
-        rule.onNodeWithText("CLOSE").performClick()
-        rule.onAllNodesWithText("REMOVE").onLast().performClick()
+        rule.onAllNodesWithText("Code").onFirst().performClick()
+        rule.onNodeWithText("Copy code").assertIsDisplayed()
+        rule.onNodeWithText("Close").performClick()
+        rule.onAllNodesWithText("Remove").onLast().performClick()
         rule.onNodeWithText("Remove Someone with a very long name?").assertIsDisplayed()
         // The server can't be reached: nothing changes
-        rule.onNodeWithText("REMOVE").performClick()
+        rule.onNodeWithText("Remove").performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Mika").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(2, notes.people().size)
     }

@@ -3,9 +3,7 @@ package notesync.app.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import android.content.Context
 import android.text.format.DateFormat
-import android.text.format.DateUtils
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +45,8 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import notesync.app.Incoming
 import notesync.app.R
 import notesync.app.data.Notes
@@ -57,8 +57,10 @@ import notesync.app.data.linkName
 private const val MORNING = 9
 private const val EVENING = 18
 
-fun formatTime(context: Context, time: Long): String =
-    DateUtils.formatDateTime(context, time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL)
+// Written the same everywhere: 21 Nov 2025 · 14:05
+private val TimeFormat = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm", Locale.ENGLISH)
+
+fun formatTime(time: Long): String = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).format(TimeFormat)
 
 private fun LocalDateTime.toMillis() = atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
@@ -77,7 +79,7 @@ fun RemindBox(notes: Notes, note: Record, messages: Messages, onClose: () -> Uni
     val set = { time: Long ->
         val value = if (repeat == "month") "month:${Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).dayOfMonth}" else repeat
         notes.update(note.id, "remind" to time, "repeat" to if (time == 0L) "" else value)
-        messages.show(if (time == 0L) resources.getString(R.string.reminder_removed) else resources.getString(R.string.reminder_set, formatTime(context, time)))
+        messages.show(if (time == 0L) resources.getString(R.string.reminder_removed) else resources.getString(R.string.reminder_set, formatTime(time)))
         onClose()
     }
     val pick = {
@@ -89,7 +91,7 @@ fun RemindBox(notes: Notes, note: Record, messages: Messages, onClose: () -> Uni
     }
     ActionBox(
         stringResource(R.string.remind_me),
-        if (now > 0) stringResource(R.string.reminder_set, formatTime(context, now)) else stringResource(R.string.remind_text),
+        if (now > 0) stringResource(R.string.reminder_set, formatTime(now)) else stringResource(R.string.remind_text),
         onClose,
         listOfNotNull(
             Action(stringResource(R.string.cancel), onClick = onClose),
@@ -100,7 +102,7 @@ fun RemindBox(notes: Notes, note: Record, messages: Messages, onClose: () -> Uni
             FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 for ((value, name) in Repeats) {
                     Box(Modifier.selectable(value == repeat, role = Role.RadioButton) { repeat = value }.heightIn(min = 48.dp), Alignment.Center) {
-                        Caps(stringResource(name), color = if (value == repeat) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Caps(stringResource(name), Modifier.lineBelow(value == repeat), color = if (value == repeat) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -118,12 +120,11 @@ fun RemindBox(notes: Notes, note: Record, messages: Messages, onClose: () -> Uni
 // One whose time has come. It stays on top of the list until it is done.
 @Composable
 fun Reminder(notes: Notes, note: Record, messages: Messages, onOpen: () -> Unit) {
-    val context = LocalContext.current
     val resources = LocalResources.current
     val finish = {
         val next = notes.finishReminder(note.id)
         if (next > 0) {
-            messages.show(resources.getString(R.string.again, formatTime(context, next)))
+            messages.show(resources.getString(R.string.again, formatTime(next)))
         }
     }
     val colors = MaterialTheme.colorScheme
@@ -133,7 +134,7 @@ fun Reminder(notes: Notes, note: Record, messages: Messages, onOpen: () -> Unit)
         Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-            Caps(stringResource(R.string.reminder_at, formatTime(LocalContext.current, note.number("remind"))), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            Caps(stringResource(R.string.reminder_at, formatTime(note.number("remind"))), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             Text(nameOf(notes, note).ifEmpty { stringResource(R.string.untitled) }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
         }
         LineButton(stringResource(R.string.done), finish, Modifier.padding(6.dp))
@@ -162,7 +163,6 @@ private fun Line(text: String) = Text(text, color = MaterialTheme.colorScheme.on
 
 @Composable
 fun VersionsBox(notes: Notes, id: String, messages: Messages, onClose: () -> Unit) {
-    val context = LocalContext.current
     val resources = LocalResources.current
     val versions = remember(id) { notes.versions(id) }
     var shown by remember { mutableStateOf<Version?>(null) }
@@ -173,14 +173,14 @@ fun VersionsBox(notes: Notes, id: String, messages: Messages, onClose: () -> Uni
             listOf(Action(stringResource(R.string.close), strong = true, onClick = onClose)),
         ) {
             Choices(
-                versions, { Line(stringResource(R.string.until, formatTime(context, it.until))) },
+                versions, { Line(stringResource(R.string.until, formatTime(it.until))) },
                 { it.content.text.trim().lineSequence().first().ifEmpty { it.content.title } },
             ) { shown = it }
         }
         return
     }
     ActionBox(
-        stringResource(R.string.until, formatTime(context, version.until)), version.content.title, { shown = null },
+        stringResource(R.string.until, formatTime(version.until)), version.content.title, { shown = null },
         listOf(
             Action(stringResource(R.string.back)) { shown = null },
             Action(stringResource(R.string.restore), strong = true) {
@@ -252,10 +252,7 @@ fun TagsBox(onClose: () -> Unit, onTags: (List<String>) -> Unit) {
         if (tags.isEmpty()) onClose() else onTags(tags)
     }
     Question(stringResource(R.string.add_tags), stringResource(R.string.add_tags_text), stringResource(R.string.add), onClose, finish) {
-        PlainField(
-            text, { text = it }, stringResource(R.string.tags), Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant).padding(14.dp),
-            singleLine = true, keyboard = KeyboardOptions(imeAction = ImeAction.Done), actions = KeyboardActions { finish() },
-        )
+        LineField(text, { text = it }, stringResource(R.string.tags), KeyboardOptions(imeAction = ImeAction.Done), KeyboardActions { finish() })
     }
 }
 

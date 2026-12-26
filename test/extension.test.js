@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import zlib from 'node:zlib'
 import { importBackup, LOCKED, makeBackup, needsPassword, openTomatoBackup } from '../extension/src/backup.js'
 import { makeMarkdownFiles, makeZip } from '../extension/src/export.js'
+import { showTime } from '../extension/src/time.js'
 import { isNewer, versionIn } from '../extension/src/version.js'
 import { importMarkdown, pathFrom, readMarkdown } from '../extension/src/import.js'
 import { parseMarkdown, setTask } from '../extension/src/markdown.js'
@@ -553,6 +554,11 @@ test('the notes that link to one', async () => {
   // Links open the first of two with the same title
   const { id: twin } = await pc.addNote('text', { title: 'The plan' })
   assert.deepEqual([pc.linksTo(id, 'The [plan]').length, pc.linksTo(twin, 'The plan').length], [0, 1])
+})
+
+test('dates are written the same everywhere', () => {
+  assert.equal(showTime(new Date(2025, 10, 21, 14, 5)), '21 Nov 2025 · 14:05')
+  assert.equal(showTime(new Date(2026, 8, 3, 0, 0)), '3 Sep 2026 · 00:00')
 })
 
 test('Markdown reads odd and long texts quickly', () => {

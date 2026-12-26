@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -147,7 +148,7 @@ fun ListScreen(
                         messages.show(resources.getQuantityString(R.plurals.notes_to_bin, chosen.size, chosen.size)) { notes.update(chosen, "trashed" to 0) }
                     }
                     Box(Modifier.clickable(role = Role.Button, onClick = delete).heightIn(min = 48.dp).padding(horizontal = 12.dp), Alignment.Center) {
-                        Caps(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                        Caps(stringResource(R.string.delete), color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
                 MenuAction(R.drawable.ic_more, stringResource(R.string.menu)) {
@@ -271,7 +272,7 @@ private fun Tags(tags: List<String>, chosen: String?, onChoose: (String?) -> Uni
                 Modifier.selectable(tag == chosen, role = Role.Tab) { onChoose(tag) }.heightIn(min = 48.dp).padding(horizontal = 8.dp),
                 Alignment.Center,
             ) {
-                Caps(tag ?: stringResource(R.string.all), color = if (tag == chosen) colors.onSurface else colors.onSurfaceVariant)
+                Caps(tag ?: stringResource(R.string.all), Modifier.lineBelow(tag == chosen), color = if (tag == chosen) colors.onSurface else colors.onSurfaceVariant)
             }
         }
     }
@@ -286,7 +287,8 @@ private fun Empty(text: String, onNew: (() -> Unit)?, onImport: () -> Unit) {
     ) {
         Caps(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (onNew != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Below each other with large text
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LineButton(stringResource(R.string.new_checklist), onNew, strong = true)
                 LineButton(stringResource(R.string.import_short), onImport)
             }
@@ -315,7 +317,7 @@ private fun NameLine(notes: Notes, note: Record, searched: List<String>) {
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleMedium,
         )
-        val remind = note.number("remind").takeIf { it > System.currentTimeMillis() }?.let { formatTime(LocalContext.current, it) }
+        val remind = note.number("remind").takeIf { it > System.currentTimeMillis() }?.let { formatTime(it) }
         val info = listOfNotNull(
             if (notes.isShared(note.id)) stringResource(R.string.shared) else null,
             remind,

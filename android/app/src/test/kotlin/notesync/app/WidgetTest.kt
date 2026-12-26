@@ -201,7 +201,7 @@ class WidgetTest {
         val widget = shadowOf(manager).createWidget(NoteWidget::class.java, R.layout.widget)
         val intent = Intent(app, WidgetActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget)
         ActivityScenario.launchActivityForResult<WidgetActivity>(intent).use { scenario ->
-            rule.onNodeWithText("CLEAR").performClick()
+            rule.onNodeWithText("Clear").performClick()
             rule.onNodeWithText("Shopping").assertIsDisplayed()
             scenario.onActivity { activity ->
                 val view = activity.window.decorView
@@ -225,9 +225,9 @@ class WidgetTest {
         fun intent(id: String) = Intent(app, MainActivity::class.java).putExtra(OPEN_NOTE, id)
         ActivityScenario.launch<MainActivity>(intent(list)).use { scenario ->
             rule.onNodeWithText("Milk").assertIsDisplayed()
-            rule.onNodeWithText("DONE (1)").assertIsDisplayed()
+            rule.onNodeWithText("Done (1)").assertIsDisplayed()
             scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, intent(other)) }
-            rule.onNodeWithText("DONE (1)").assertDoesNotExist()
+            rule.onNodeWithText("Done (1)").assertDoesNotExist()
             rule.onNodeWithText("Other").assertIsDisplayed()
         }
     }

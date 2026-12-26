@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +31,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarData
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,6 +43,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -49,15 +53,23 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlin.math.abs
 import kotlin.math.sign
@@ -79,7 +91,19 @@ fun IconAction(@DrawableRes icon: Int, label: String, onClick: () -> Unit, modif
 
 @Composable
 fun Caps(text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.labelMedium, color: Color = Color.Unspecified) =
-    Text(text.uppercase(), modifier, color, style = style)
+    // A screen reader gets the text as it was written: it may spell out capitals
+    Text(text.uppercase(), modifier.clearAndSetSemantics { this.text = AnnotatedString(text) }, color, style = style)
+
+// Under the chosen one of several words: the two grays alone are hard to tell apart for some
+@Composable
+fun Modifier.lineBelow(isOn: Boolean): Modifier {
+    val color = MaterialTheme.colorScheme.onSurface
+    return drawBehind {
+        if (isOn) {
+            drawRect(color, Offset(0f, size.height + 4.dp.toPx()), Size(size.width, 2.dp.toPx()))
+        }
+    }
+}
 
 // A square button with a thin border; strong = the one that is meant to be pressed
 @Composable
@@ -145,6 +169,7 @@ fun PlainField(
     readOnly: Boolean = false,
     keyboard: KeyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
     actions: KeyboardActions = KeyboardActions.Default,
+    transformation: VisualTransformation = VisualTransformation.None,
 ) {
     BasicTextField(
         value,
@@ -156,6 +181,7 @@ fun PlainField(
         keyboardOptions = keyboard,
         keyboardActions = actions,
         singleLine = singleLine,
+        visualTransformation = transformation,
         cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
         decorationBox = { field ->
             Box {
@@ -166,6 +192,38 @@ fun PlainField(
             }
         },
     )
+}
+
+// In boxes: with its label above, and what is wrong below. The border is stronger than other lines, so people see where to type.
+@Composable
+fun LineField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    keyboard: KeyboardOptions,
+    actions: KeyboardActions,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyLarge,
+    problem: String? = null,
+    transformation: VisualTransformation = VisualTransformation.None,
+) {
+    val colors = MaterialTheme.colorScheme
+    val small = MaterialTheme.typography.bodySmall
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+        Text(label, color = colors.onSurfaceVariant, style = small)
+        PlainField(
+            value, onChange, label,
+            modifier
+                .semantics { if (problem != null) error(problem) }
+                .fillMaxWidth()
+                .border(1.dp, if (problem != null) colors.error else colors.outline)
+                .padding(14.dp),
+            style = style, singleLine = true, keyboard = keyboard, actions = actions, transformation = transformation,
+        )
+        if (problem != null) {
+            Text(problem, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, colors.error, style = small)
+        }
+    }
 }
 
 // The text of a note. It knows where the cursor is, so something can be put there.
@@ -232,12 +290,31 @@ fun MenuAction(@DrawableRes icon: Int, label: String, choices: () -> List<Choice
     }
 }
 
+// A short message at the bottom. The one of Material has more space on the right than on the left.
+@Composable
+fun Banner(data: SnackbarData) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.padding(12.dp).widthIn(max = 600.dp).fillMaxWidth(), color = colors.inverseSurface, contentColor = colors.inverseOnSurface) {
+        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(data.visuals.message, Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.bodyMedium)
+            data.visuals.actionLabel?.let { label ->
+                Box(Modifier.clickable(role = Role.Button) { data.performAction() }.heightIn(min = 48.dp).padding(horizontal = 16.dp), Alignment.Center) {
+                    // The space between letters is for capitals
+                    Text(label, style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.sp))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun ActionBox(title: String, text: String, onClose: () -> Unit, actions: List<Action>, content: @Composable () -> Unit = {}) {
     Dialog(onClose) {
         Column(
             Modifier
-                .widthIn(max = 360.dp)
+                // Android measures a dialog at 320 dp first and then wider. If the box followed that,
+                // a text field in it would ask for a new layout without end.
+                .widthIn(max = 320.dp)
                 .background(MaterialTheme.colorScheme.background)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 .verticalScroll(rememberScrollState())
@@ -248,17 +325,18 @@ fun ActionBox(title: String, text: String, onClose: () -> Unit, actions: List<Ac
             Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             content()
             FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(8.dp, Alignment.End), Arrangement.spacedBy(8.dp)) {
-                actions.forEach { LineButton(it.text, it.onClick, strong = it.strong) }
+                actions.forEach { LineButton(it.text, it.onClick, strong = it.strong, danger = it.danger) }
             }
         }
     }
 }
 
 @Composable
-fun Question(title: String, text: String, action: String, onCancel: () -> Unit, onConfirm: () -> Unit, content: @Composable () -> Unit = {}) =
-    ActionBox(title, text, onCancel, listOf(Action(stringResource(R.string.cancel), onClick = onCancel), Action(action, strong = true, onClick = onConfirm)), content)
+fun Question(title: String, text: String, action: String, onCancel: () -> Unit, onConfirm: () -> Unit, danger: Boolean = false, content: @Composable () -> Unit = {}) =
+    ActionBox(title, text, onCancel, listOf(Action(stringResource(R.string.cancel), onClick = onCancel), Action(action, strong = true, danger = danger, onClick = onConfirm)), content)
 
-class Action(val text: String, val strong: Boolean = false, val onClick: () -> Unit)
+// danger: something is lost for good
+class Action(val text: String, val strong: Boolean = false, val danger: Boolean = false, val onClick: () -> Unit)
 
 // Swiped to either side far enough, it goes away. Always the same modifiers, also when off: taking some away would
 // break off a drag that is going on.
@@ -297,5 +375,6 @@ fun Modifier.swipeAway(enabled: Boolean, onAway: () -> Unit): Modifier {
 
 @Composable
 fun TopRow(content: @Composable () -> Unit) {
-    Row(Modifier.page().height(60.dp).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) { content() }
+    // Higher with large text
+    Row(Modifier.page().heightIn(min = 60.dp).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) { content() }
 }

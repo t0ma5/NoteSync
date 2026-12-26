@@ -1,7 +1,8 @@
 // What a window shows about the sync: connect, status, the QR code for the phone
 import { deriveKeys, makeCode, PAIRING, readCode, SHARING } from '../shared/crypto.js'
 import { getField } from '../shared/records.js'
-import { ask, h, showBox, showMessage } from './dom.js'
+import { ask, h, labelled, showBox, showMessage } from './dom.js'
+import { showTime } from './time.js'
 import { getMeta, tellBackground } from './storage.js'
 
 const EVERY = 60_000
@@ -34,7 +35,7 @@ export async function startSync(channel, showState) {
 const button = (text, onclick, extra = '') => h('button', { type: 'button', className: `text-button ${extra}`, onclick }, text)
 
 function describe() {
-  const time = status?.time ? new Date(status.time).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : null
+  const time = status?.time ? showTime(status.time) : null
   const last = time ? ` Last synced ${time}.` : ''
   switch (status?.problem) {
     case 'offline': return `The server can’t be reached. Changes wait here.${last}`
@@ -93,7 +94,7 @@ function showConnect() {
     window.close()
     return
   }
-  const field = h('input', { type: 'text', 'aria-label': 'Pairing code', autocomplete: 'off', spellcheck: false, placeholder: 'TN1.…' })
+  const field = h('input', { type: 'text', className: 'mono', autocomplete: 'off', spellcheck: false, placeholder: 'TN1.…' })
   const error = h('p', { className: 'error', role: 'alert', hidden: true })
   const tell = (text, isError = false) => {
     error.textContent = text
@@ -129,7 +130,7 @@ function showConnect() {
   },
   h('h2', {}, 'Sync'),
   h('p', {}, 'Paste the pairing code. Notes that are already here are added to the synced ones.'),
-  field,
+  labelled('Pairing code', field),
   error,
   h('div', { className: 'actions' }, button('Cancel', () => close()), h('button', { className: 'text-button primary' }, 'Connect'))))
 }
@@ -214,7 +215,7 @@ export async function addShared(engine) {
     showConnect()
     return
   }
-  const text = await ask({ title: 'Add shared note', text: 'Paste the code you got.', action: 'Add', input: 'text' })
+  const text = await ask({ title: 'Add shared note', text: 'Paste the code you got.', action: 'Add', input: 'text', label: 'Code' })
   if (text === null) {
     return
   }
@@ -260,7 +261,7 @@ export function showPeople(engine) {
     await showCode(nameOf(person), `For ${nameOf(person)} only: whoever has this code can read all their notes. They paste it in menu, Settings, Sync.`, await makeCode(PAIRING, server, engine.personKey(person.id)))
   }
   const add = async () => {
-    const name = (await ask({ title: 'Add person', text: 'They get notes of their own and can’t see yours. The name is only for you.', action: 'Add', input: 'text' }))?.trim()
+    const name = (await ask({ title: 'Add person', text: 'They get notes of their own and can’t see yours. The name is only for you.', action: 'Add', input: 'text', label: 'Name' }))?.trim()
     if (!name) {
       showPeople(engine)
       return
@@ -271,7 +272,7 @@ export function showPeople(engine) {
     }
   }
   const remove = async person => {
-    if (await ask({ title: `Remove ${nameOf(person)}?`, text: 'They can no longer sync, also not shared notes. Their notes stay on their devices.', action: 'Remove' })) {
+    if (await ask({ title: `Remove ${nameOf(person)}?`, text: 'They can no longer sync, also not shared notes. Their notes stay on their devices.', action: 'Remove', danger: true })) {
       await change({ removePerson: person.id }, `${nameOf(person)} was removed`)
     }
     showPeople(engine)

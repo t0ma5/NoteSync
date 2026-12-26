@@ -67,7 +67,7 @@ function openImage(engine, image, url, readOnly) {
     h('img', { src: url, alt: '' }),
     h('div', { className: 'actions' },
       !readOnly && button('Remove', async () => {
-        if (await ask({ title: 'Remove this image?', text: 'It will be gone for good, on all devices.', action: 'Remove' })) {
+        if (await ask({ title: 'Remove this image?', text: 'It will be gone for good, on all devices.', action: 'Remove', danger: true })) {
           viewer.close()
           await engine.updateAll([image.id], { gone: true })
           engine.onChange()
